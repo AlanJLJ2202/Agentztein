@@ -8,7 +8,7 @@
 // scored stays here, out of the agent's reach.
 import { EVALSET } from "../_data/evalset.js";
 
-export const PHASES = /** @type {const} */ (["baseline", "propose", "validate", "awaiting", "done"]);
+export const PHASES = /** @type {const} */ (["observe", "filter", "decide", "build", "measure", "awaiting", "done"]);
 export const MAX_INSTRUCTIONS = 1500;
 
 /** @typedef {{ context: string, items: { id: string, fields: Record<string, unknown> }[], truth: string[] }} Batch */
@@ -123,11 +123,11 @@ export function scoreAnswers(sc, rows, reply) {
 }
 
 export const PLANNER_SYSTEM =
-  "Eres el planificador de Agentztein. Mejoras a tu propio ejecutor escribiéndole skills: instrucciones cortas y operativas, " +
-  "cada una con alcance de un solo contexto. Recibes sus errores en el set de práctica junto con la respuesta correcta. " +
-  "Deduce la regla real a partir de los campos (umbrales, fechas, fórmulas, palabras clave) y escríbela para que se aplique mecánicamente " +
-  "a registros nuevos. Nunca memorices ids ni registros concretos: la skill se prueba con otros registros que no ves. " +
-  'Responde SOLO con JSON: {"context": "<id del contexto>", "instructions": "<la skill completa>", "rationale": "<qué patrón viste y por qué>", "noteId": "<id de la idea del radar que usaste o null>"}';
+  "Eres el constructor de skills de Agentztein (Fase 4: CONSTRUYE AISLADO). A partir de un hallazgo verificado del radar " +
+  "(tendencias o voces de IA), redactas UNA skill corta y operativa con alcance de un solo contexto para incorporar esa técnica " +
+  "al agente sin romper lo que ya funciona. Después pasará por el termómetro de regresión y esperará aprobación humana. " +
+  "Nunca memorices ids ni registros concretos ni inventes hechos fuera de la fuente citada. " +
+  'Responde SOLO con JSON: {"context": "<id del contexto>", "instructions": "<la skill completa>", "rationale": "<cómo incorpora el hallazgo citado y qué mejora espera>", "noteId": "<id del hallazgo citado>"}';
 
 /** Practice mistakes per context. @param {Scenario} sc @param {{ context: string, ok: boolean }[]} practice */
 const errorsByContext = (sc, practice) => new Map(sc.contexts.map((c) => [c.id, practice.filter((r) => r.context === c.id && !r.ok).length]));
@@ -138,7 +138,40 @@ export function targetOf(sc, practice) {
 }
 
 /**
- * `memory` is the block of lessons it consolidated while dreaming (api/_lib/memory.js), already cut to its budget.
+ * Phase 4 prompt: turns ONE decided incorporation (with its cited source) into a concrete scoped skill.
+ * @param {Scenario} sc
+ * @param {SkillText[]} skills
+ * @param {{ title: string, context: string, expectedGain: string, measurementPlan: string, why: string, source: { id: string, source: string, title: string, url: string, author?: string } }} decision
+ * @param {string} guidance
+ * @param {string} memory
+ */
+export function skillBuildPrompt(sc, skills, decision, guidance = "", memory = "") {
+  const parts = [
+    `Hallazgo elegido para incorporar (FUENTE CITADA):`,
+    `- id: ${decision.source.id}`,
+    `- fuente: ${decision.source.source}${decision.source.author ? ` (${decision.source.author})` : ""}`,
+    `- título: ${decision.source.title}`,
+    `- url: ${decision.source.url}`,
+    `Decisión de incorporación: ${decision.title}`,
+    `Mejora esperada: ${decision.expectedGain}`,
+    `Cómo se medirá (termómetro de regresión): ${decision.measurementPlan}`,
+    `Razón: ${decision.why}`,
+    `Escenario de medición: ${sc.title} (${sc.id}) — ${sc.task}`,
+    `Etiquetas:\n${sc.labels.map((l) => `- ${l.id}: ${l.meaning}`).join("\n")}`,
+    `Contextos disponibles: ${sc.contexts.map((c) => `${c.id} (${c.name})`).join(", ")}. Contexto objetivo: ${decision.context}.`,
+    `Skills activas hoy:\n${skillBlock(sc, skills)}`,
+  ];
+  if (memory) parts.push(`Lecciones consolidadas en memoria (no repitas un dead-end):\n${memory}`);
+  if (guidance) parts.push(`Guía de la persona: ${guidance}`);
+  parts.push(
+    `Redacta la skill completa (máximo ${MAX_INSTRUCTIONS} caracteres) para el contexto ${decision.context}, manteniendo todo lo que ya funciona si existe una versión previa. ` +
+    `Devuelve noteId = "${decision.source.id}".`,
+  );
+  return { prompt: parts.join("\n\n"), target: decision.context };
+}
+
+/**
+ * Legacy planner prompt (kept for compatibility with practice-based runs).
  * @param {Scenario} sc
  * @param {SkillText[]} skills
  * @param {ReturnType<typeof scoreAnswers>["marked"]} practice
@@ -173,13 +206,12 @@ export function parseProposal(sc, reply) {
   const instructions = typeof obj.instructions === "string" ? obj.instructions.trim().slice(0, MAX_INSTRUCTIONS) : "";
   if (instructions.length < 20) throw new Error("The planner wrote an empty skill");
   const rationale = typeof obj.rationale === "string" ? obj.rationale.trim().slice(0, 600) : "";
-  const noteId = typeof obj.noteId === "string" && obj.noteId && obj.noteId !== "null" ? obj.noteId.slice(0, 40) : null;
+  const noteId = typeof obj.noteId === "string" && obj.noteId && obj.noteId !== "null" ? obj.noteId.slice(0, 80) : null;
   return { context, instructions, rationale: rationale || "—", noteId };
 }
 
 /**
- * The harness gate: the candidate must clearly improve the context it was written for and must not make
- * any other context worse (beyond one item of run-to-run noise).
+ * Legacy gain-oriented gate: candidate must gain in its target context and not regress any other context.
  * @param {Scores} before @param {Scores} after @param {string} target
  */
 export function harnessVerdict(before, after, target) {
@@ -193,4 +225,21 @@ export function harnessVerdict(before, after, target) {
   const pass = gain >= needed && hurt.length === 0;
   const reason = pass ? "improves" : gain < needed ? "no-gain" : "regression";
   return { pass, reason, target, deltas, needed };
+}
+
+/**
+ * Phase 5 regression thermometer: exams verify that a radar-driven incorporation did not break anything that
+ * already worked. Rejects any context drop > 1 or overall drop > 1; passes with "improves" or "no-regression"
+ * so the human makes the final call with before/after evidence.
+ * @param {Scores} before @param {Scores} after @param {string} target
+ */
+export function regressionVerdict(before, after, target) {
+  const keys = Object.keys({ ...before, ...after });
+  const deltas = Object.fromEntries(keys.map((c) => [c, (after[c]?.correct ?? 0) - (before[c]?.correct ?? 0)]));
+  const totalDelta = Object.values(deltas).reduce((a, b) => a + b, 0);
+  const hurt = Object.entries(deltas).filter(([, d]) => d < -1);
+  const pass = hurt.length === 0 && totalDelta >= -1;
+  const gain = deltas[target] ?? 0;
+  const reason = !pass ? "regression" : gain > 0 || totalDelta > 0 ? "improves" : "no-regression";
+  return { pass, reason, target, deltas, needed: 0, totalDelta };
 }

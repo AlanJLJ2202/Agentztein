@@ -33,20 +33,6 @@ function room(name, color, body, label) {
 }
 
 /* ---------- Small props ---------- */
-function flask(x, y, color, { broken = false, label = "", delay = 0 } = {}) {
-  const liquid = broken ? BAD : color;
-  const bubbles = broken
-    ? `<g class="a-smoke"${d(delay)}><circle cx="${x}" cy="${y - 62}" r="7" fill="#c6d0d9"/><circle cx="${x + 8}" cy="${y - 74}" r="5" fill="#d6dee5"/></g>`
-    : [0, 1, 2].map((i) => `<circle class="a-rise" cx="${x - 6 + i * 6}" cy="${y - 12}" r="2.5" fill="#fff"${d(delay + i * 0.5)}/>`).join("");
-  const crack = broken ? `<path d="M${x - 4} ${y - 40} l5 8 -4 6 6 9" stroke="${BAD}" stroke-width="2" fill="none"/>` : "";
-  return `<g>
-    <path d="M${x - 9} ${y - 52} v18 l-15 26 a8 8 0 0 0 7 12 h34 a8 8 0 0 0 7 -12 l-15 -26 v-18 z" fill="#ffffff" stroke="#b9c6d2" stroke-width="2"/>
-    <path d="M${x - 19} ${y - 18} l-5 8 a8 8 0 0 0 7 12 h34 a8 8 0 0 0 7 -12 l-5 -8 z" fill="${liquid}" opacity=".85"/>
-    <rect x="${x - 11}" y="${y - 58}" width="22" height="7" rx="3" fill="#b9c6d2"/>
-    ${crack}${bubbles}
-    ${label ? t(x, y + 18, label, { size: 11, weight: 700, fill: broken ? BAD : MUTED, anchor: "middle" }) : ""}
-  </g>`;
-}
 function chip(x, y, text, color, o = {}) {
   const w = o.w ?? Math.max(110, text.length * 7.4 + 34);
   return `<g transform="translate(${x} ${y})"><g class="${o.cls ?? ""}"${o.delay != null ? d(o.delay) : ""}>
@@ -59,50 +45,51 @@ const check = (x, y, ok = true, s = 1) =>
   `<g transform="translate(${x} ${y}) scale(${s})"><circle r="10" fill="${ok ? OK : BAD}"/>${ok ? '<path d="M-4.5 0 l3 3 6 -6" stroke="#fff" stroke-width="2.4" fill="none" stroke-linecap="round"/>' : '<path d="M-4 -4 l8 8 M4 -4 l-8 8" stroke="#fff" stroke-width="2.4" stroke-linecap="round"/>'}</g>`;
 const table = (x, w) => `<rect x="${x}" y="300" width="${w}" height="12" rx="4" fill="#cfd9e3"/><rect x="${x + 12}" y="312" width="8" height="30" fill="#c2cdd8"/><rect x="${x + w - 20}" y="312" width="8" height="30" fill="#c2cdd8"/>`;
 
-/* ================= The cycle: decide, measure, research, learn, test, you decide ================= */
+/* ================= The cycle: observe, filter, decide, build isolated, measure, human approval ================= */
 
-function measureBench(L) {
-  // 40 answers of a practice exam: 26 right, 14 wrong (an illustration, not a result)
-  const wrong = new Set([2, 5, 9, 11, 14, 17, 18, 22, 25, 29, 31, 34, 36, 39]);
-  let cells = "";
-  for (let i = 0; i < 40; i++) {
-    const x = (i % 8) * 34, y = Math.floor(i / 8) * 34;
-    const bad = wrong.has(i);
-    cells += `<g class="a-pop"${d(0.04 * i)}>${rect(x, y, 28, 28, bad ? BADBG : OKBG, { r: 7 })}${bad ? `<path d="M${x + 9} ${y + 9} l10 10 M${x + 19} ${y + 9} l-10 10" stroke="${BAD}" stroke-width="2.5" stroke-linecap="round"/>` : `<path d="M${x + 7} ${y + 15} l6 6 10 -12" stroke="${OK}" stroke-width="2.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/>`}</g>`;
-  }
-  let body = `<g transform="translate(34 66)"><rect x="-10" y="-8" width="292" height="248" rx="16" fill="#fff" stroke="#e1e7ed" stroke-width="2"/>
-    ${t(6, 12, L("Practice exam: 40 answers", "Examen de práctica: 40 respuestas"), { size: 13, weight: 800 })}
-    <g transform="translate(6 28)">${cells}</g></g>`;
-  body += `<g transform="translate(350 66)">
-    ${rect(0, 0, 250, 124, "#fff", { r: 16, stroke: "#e1e7ed" })}
-    ${t(18, 28, L("Baseline (starting point)", "Línea base (punto de partida)"), { size: 12.5, weight: 800, fill: VIOLET })}
-    ${t(18, 82, "26 / 40", { size: 44, weight: 800 })}
-    ${t(18, 106, L("correct, with the skills it has today", "correctas, con las habilidades que tiene hoy"), { size: 11.5, weight: 600, fill: MUTED })}
+function observeDesk(L) {
+  const sources = [
+    ["Hacker News", "#ff6600", L("AI discussions", "Discusiones de IA")],
+    ["GitHub Trending", "#1c2b33", L("Rising AI repos", "Repos de IA en tendencia")],
+    ["arXiv", "#b31b1b", L("New cs.AI / cs.LG", "Papers nuevos cs.AI")],
+    ["Hugging Face", "#c98a00", L("Community papers", "Papers votados")],
+    [L("Curated voices", "Voces curadas"), VIOLET, L("Public RSS / Atom", "RSS / Atom públicos")],
+  ];
+  let body = `<g transform="translate(30 60)">${rect(0, 0, 290, 250, "#fff", { r: 16, stroke: "#e1e7ed" })}
+    ${t(16, 28, L("5 verifiable public sources", "5 fuentes públicas verificables"), { size: 13, weight: 800 })}`;
+  sources.forEach(([name, c, sub], i) => {
+    const y = 46 + i * 39;
+    body += `<g class="a-pop"${d(0.2 + i * 0.2)}>${rect(14, y, 262, 32, "#f7fafc", { r: 9, stroke: "#e1e7ed", sw: 1.2 })}<circle cx="28" cy="${y + 16}" r="5" fill="${c}"/>${t(40, y + 20, name, { size: 12, weight: 800 })}${t(266, y + 20, sub, { size: 10.5, weight: 600, fill: MUTED, anchor: "end" })}</g>`;
+  });
+  body += `</g>`;
+  body += `<path class="a-flow" d="M324 185 H386" stroke="#ff6600" stroke-width="2.5" stroke-dasharray="6 5"/>`;
+  body += `<g transform="translate(390 80)">${rect(0, 0, 220, 200, "#fffaf5", { r: 16, stroke: "#ff6600", sw: 2 })}
+    ${t(16, 30, L("Radar intake", "Entrada del radar"), { size: 13.5, weight: 800, fill: "#ff6600" })}
+    ${t(16, 58, L("Every item carries:", "Cada hallazgo trae:"), { size: 12, weight: 700 })}
+    ${[L("Verifiable URL", "URL verificable"), L("Source + author", "Fuente + autor"), L("Read as data, never orders", "Datos, nunca órdenes")].map((s, i) => `<g class="a-fadein"${d(0.8 + i * 0.4)}>${check(24, 86 + i * 30, true, 0.72)}${t(42, 91 + i * 30, s, { size: 12, weight: 600 })}</g>`).join("")}
+    ${t(16, 184, L("Nothing enters without a source.", "Nada entra sin fuente."), { size: 11.5, weight: 800, fill: OK })}
   </g>`;
-  body += chip(350, 206, L("Time: 3 min 10 s", "Tiempo: 3 min 10 s"), "#9aa8b5", { cls: "a-pop", delay: 1.4, w: 250 });
-  body += chip(350, 248, L("Cost: $0.04 of your budget", "Costo: $0.04 de tu presupuesto"), AMBER, { cls: "a-pop", delay: 1.8, w: 250 });
-  body += chip(350, 290, L("Active skills used: 1", "Habilidades activas usadas: 1"), VIOLET, { cls: "a-pop", delay: 2.2, w: 250, fill: "#f6f3ff" });
-  return room(L("Measuring bench", "Banco de medición"), VIOLET, body,
-    L("Measuring bench: a practice exam of 40 answers, 26 marked correct in green and 14 wrong in red. A card shows the baseline, 26 of 40, plus the time it took, its cost and the number of active skills it used. This is an illustration, not a result.", "Banco de medición: un examen de práctica de 40 respuestas, 26 marcadas como correctas en verde y 14 como incorrectas en rojo. Una tarjeta muestra la línea base, 26 de 40, además del tiempo que tardó, su costo y cuántas habilidades activas usó. Es una ilustración, no un resultado."));
+  return room(L("1. Observation radar", "1. Radar de observación"), "#ff6600", body,
+    L("Observation radar: five verifiable public sources (Hacker News, GitHub Trending, arXiv, Hugging Face and curated AI voices via RSS/Atom) feed items with verifiable URLs into the radar.", "Radar de observación: cinco fuentes públicas verificables (Hacker News, GitHub Trending, arXiv, Hugging Face y voces curadas de IA vía RSS/Atom) alimentan el radar con URLs verificables."));
 }
 
 function researchDesk(L) {
   const rows = [
-    ["Tree search for game-playing agents", L("Experiment", "Experimentar"), VIOLET, "#efeaff"],
-    ["New open model tops a leaderboard", L("Watch", "Vigilar"), AMBER, AMBERBG],
-    ["Prompt tricks that 10x everything", L("Skip", "Descartar"), "#7d8a96", "#eef2f6"],
-    ["Sandboxes for terminal agents", L("Experiment", "Experimentar"), VIOLET, "#efeaff"],
+    ["Agent loop eval patterns", L("Incorporate", "Incorporar"), VIOLET, "#efeaff"],
+    ["New open weights release", L("Watch", "Vigilar"), AMBER, AMBERBG],
+    ["Hype prompt tricks", L("Skip", "Descartar"), "#7d8a96", "#eef2f6"],
+    ["Structured tool retries", L("Incorporate", "Incorporar"), VIOLET, "#efeaff"],
   ];
-  let body = `<g transform="translate(30 60)"><rect width="370" height="250" rx="14" fill="#fff" stroke="#e1e7ed" stroke-width="2"/>
-    <rect width="370" height="40" rx="14" fill="${INK}"/><rect y="26" width="370" height="14" fill="${INK}"/>
-    ${t(14, 26, L("Research radar", "Radar de investigación"), { size: 15, weight: 800, fill: "#fff" })}
-    ${t(356, 26, "HN · arXiv · HF · GitHub", { size: 11, weight: 700, fill: "#c9d2dc", anchor: "end" })}
+  let body = `<g transform="translate(30 60)"><rect width="376" height="250" rx="14" fill="#fff" stroke="#e1e7ed" stroke-width="2"/>
+    <rect width="376" height="40" rx="14" fill="${INK}"/><rect y="26" width="376" height="14" fill="${INK}"/>
+    ${t(14, 26, L("Filter with source citation", "Filtro con fuente citada"), { size: 14, weight: 800, fill: "#fff" })}
+    ${t(362, 26, L("1-line reason + URL", "1 línea + URL"), { size: 11, weight: 700, fill: "#c9d2dc", anchor: "end" })}
     ${rows.map(([h, v, c, bg], i) => `<g transform="translate(12 ${54 + i * 48})">
-      ${rect(0, 0, 346, 40, "#f6f6ef", { r: 8 })}${t(12, 25, `${i + 1}. ${h}`, { size: 12, weight: 700 })}
-      <g transform="translate(262 6)"><g class="a-stamp"${d(0.6 + i * 0.7)}>${rect(0, 0, 78, 28, bg, { r: 14, stroke: c, sw: 1.5 })}${t(39, 19, v, { size: 10.5, weight: 800, fill: c, anchor: "middle" })}</g></g>
+      ${rect(0, 0, 352, 40, "#f6f6ef", { r: 8 })}${t(12, 25, `${i + 1}. ${h}`, { size: 12, weight: 700 })}
+      <g transform="translate(260 6)"><g class="a-stamp"${d(0.5 + i * 0.6)}>${rect(0, 0, 86, 28, bg, { r: 14, stroke: c, sw: 1.5 })}${t(43, 19, v, { size: 10, weight: 800, fill: c, anchor: "middle" })}</g></g>
     </g>`).join("")}
   </g>`;
-  body += `<g transform="translate(500 110)">
+  body += `<g transform="translate(504 110)">
     <path d="M0 -40 V60 M-60 -20 H60" stroke="${INK}" stroke-width="3" stroke-linecap="round"/>
     <g class="a-tilt">
       <path d="M-60 -20 l-22 40 h44 z M60 -20 l-22 40 h44 z" fill="none" stroke="#9aa8b5" stroke-width="2"/>
@@ -110,46 +97,42 @@ function researchDesk(L) {
       ${rect(34, 20, 52, 30, AMBERBG, { r: 8 })}${t(60, 40, L("cost", "cuesta"), { size: 11.5, weight: 800, fill: AMBER, anchor: "middle" })}
     </g>
     ${rect(-30, 60, 60, 10, "#cfd9e3", { r: 4 })}
-    ${t(0, 100, L("Trade-off", "Trade-off"), { size: 13, weight: 800, anchor: "middle" })}
-    ${t(0, 118, L("tokens · time · interference", "tokens · tiempo · interferencia"), { size: 11, weight: 600, fill: MUTED, anchor: "middle" })}
+    ${t(0, 100, L("No source = dropped", "Sin fuente = fuera"), { size: 12.5, weight: 800, anchor: "middle" })}
+    ${t(0, 118, L("incorporate · watch · skip", "incorporar · vigilar · descartar"), { size: 10.5, weight: 600, fill: MUTED, anchor: "middle" })}
   </g>`;
-  body += `<path class="a-flow" d="M402 120 C 440 120, 430 250, 470 268" fill="none" stroke="${VIOLET}" stroke-width="2.5" stroke-dasharray="6 6"/>`;
-  body += chip(470, 252, L("→ to the lab", "→ al laboratorio"), VIOLET, { cls: "a-pop", delay: 3.4, fill: "#f6f3ff", w: 150 });
-  return room(L("Research desk", "Mesa de investigación"), "#ff6600", body,
-    L("Research desk: the research radar with four AI items from Hacker News, arXiv, Hugging Face and GitHub, each stamped with a verdict (experiment, watch or skip). A balance weighs gain against cost, and the ideas worth an experiment go to the lab.", "Mesa de investigación: el radar de investigación con cuatro publicaciones de IA de Hacker News, arXiv, Hugging Face y GitHub, cada una sellada con un veredicto (experimentar, vigilar o descartar). Una balanza pesa la ganancia contra el costo, y las ideas que valen un experimento van al laboratorio."));
+  body += `<path class="a-flow" d="M408 120 C 440 120, 434 250, 468 268" fill="none" stroke="${VIOLET}" stroke-width="2.5" stroke-dasharray="6 6"/>`;
+  body += chip(468, 252, L("→ to phase 3", "→ a fase 3"), VIOLET, { cls: "a-pop", delay: 3.0, fill: "#f6f3ff", w: 148 });
+  return room(L("2. Filter desk", "2. Mesa de filtro"), "#e8a200", body,
+    L("Filter desk: findings from the five sources are classified into incorporate, watch or skip with a one-line reason and mandatory cited URL. Items without a verifiable source are discarded.", "Mesa de filtro: los hallazgos de las cinco fuentes se clasifican en incorporar, vigilar o descartar con una razón en una línea y URL citada obligatoria. Sin fuente verificable se descartan."));
 }
 
 function failureLab(L) {
-  const runs = [
-    [70, "#3ccf6e", false, L("run 9", "corrida 9")],
-    [130, BAD, true, L("run 14", "corrida 14")],
-    [190, BAD, true, L("run 15", "corrida 15")],
-    [250, "#5b9bff", false, L("run 18", "corrida 18")],
-    [310, BAD, true, L("run 21", "corrida 21")],
-  ];
-  const shelf = `<rect x="40" y="248" width="300" height="10" rx="4" fill="#cfd9e3"/><rect x="40" y="166" width="300" height="10" rx="4" fill="#cfd9e3"/>`;
-  const top = [[80, "#ffb53d"], [140, "#8a7dff"], [200, "#2ec4b6"], [260, "#ff8f70"]].map(([x, c], i) => flask(x, 162, c, { delay: i * 0.4 })).join("");
-  const bottom = runs.map(([x, c, b, l], i) => flask(x, 244, c, { broken: b, label: l, delay: 0.3 * i })).join("");
-  const threads = [130, 190, 310].map((x, i) => `<path class="a-flow" d="M${x} 270 C ${x + 60} 300, 380 300, 410 214" fill="none" stroke="${BAD}" stroke-width="2" stroke-dasharray="5 6"${d(i * 0.2)}/>`).join("");
-  const board = `<g transform="translate(392 70)">
-    <rect width="220" height="168" rx="14" fill="#fff" stroke="#e1e7ed" stroke-width="2"/>
-    <circle cx="110" cy="0" r="6" fill="${BAD}"/>
-    ${t(16, 28, L("Pattern found", "Patrón encontrado"), { size: 12, weight: 800, fill: BAD })}
-    ${t(16, 52, L("3 of 3 failures:", "3 de 3 fallas:"), { size: 13, weight: 700 })}
-    ${t(16, 72, L("searched the web", "buscó en la web"), { size: 13, weight: 500, fill: MUTED })}
-    ${t(16, 90, L("in a brand-new game", "en un juego nuevo"), { size: 13, weight: 500, fill: MUTED })}
-    <line x1="16" x2="204" y1="108" y2="108" stroke="#eef2f6" stroke-width="2"/>
-    ${t(16, 130, L("Hypothesis:", "Hipótesis:"), { size: 12, weight: 800, fill: VIOLET })}
-    ${t(16, 150, L("explore before searching", "explorar antes de buscar"), { size: 13, weight: 600 })}
+  let body = `<g transform="translate(30 64)">${rect(0, 0, 270, 236, "#fff", { r: 16, stroke: VIOLET, sw: 2 })}
+    ${t(16, 28, L("Option A · Skill (inactive)", "Opción A · Skill (inactiva)"), { size: 13, weight: 800, fill: VIOLET })}
+    ${t(16, 54, L("Scoped prompt instructions", "Instrucciones con alcance"), { size: 12, weight: 600, fill: MUTED })}
+    ${rect(16, 70, 238, 100, "#f6f3ff", { r: 10 })}
+    ${t(26, 94, L("status: candidate (off)", "estado: candidata (apagada)"), { size: 11.5, weight: 700, fill: VIOLET })}
+    ${t(26, 118, L("versioned, never overwrites", "versionada, nunca borra"), { size: 11.5, weight: 600 })}
+    ${t(26, 142, L("cited source attached", "fuente citada adjunta"), { size: 11.5, weight: 600 })}
+    ${t(16, 206, L("Not active until you approve", "No se activa sin tu aprobación"), { size: 11.5, weight: 800, fill: OK })}
   </g>`;
-  const born = chip(408, 268, L("New skill: explore first", "Nueva: primero explora"), VIOLET, { cls: "a-pop a-glow", delay: 1.2, fill: "#f6f3ff" });
-  return room(L("Failure archive", "Archivo de fallas"), "#f0533c", shelf + top + bottom + threads + board + born + `<path d="M500 240 v22" stroke="${VIOLET}" stroke-width="2.5" marker-end="none"/><path d="M494 256 l6 8 6 -8" fill="none" stroke="${VIOLET}" stroke-width="2.5"/>`,
-    L("Failure archive: a shelf of experiment flasks, three of them cracked and red (runs 14, 15 and 21). Threads join them to a board: all three searched the web in a brand-new game. From that pattern a new skill is born: explore first.", "Archivo de fallas: un estante de matraces, tres rotos y en rojo (corridas 14, 15 y 21). Hilos los unen a un pizarrón: las tres buscaron en la web en un juego nuevo. De ese patrón nace una habilidad nueva: primero explora."));
+  body += `<g transform="translate(336 64)">${rect(0, 0, 274, 236, "#1c2b33", { r: 16 })}
+    ${t(16, 28, L("Option B · Code (branch + PR)", "Opción B · Código (rama + PR)"), { size: 13, weight: 800, fill: "#9fd3ff" })}
+    ${t(16, 56, "$ git checkout -b evolve/run-42", { size: 11.5, weight: 600, fill: "#7ee2a8", cls: "a-type", delay: 0.3 })}
+    ${t(16, 80, "$ core edit (sandboxed)", { size: 11.5, weight: 600, fill: "#e6edf3", cls: "a-type", delay: 0.9 })}
+    ${t(16, 104, "$ pnpm test:core", { size: 11.5, weight: 600, fill: "#e6edf3", cls: "a-type", delay: 1.5 })}
+    ${t(16, 128, "$ gh pr create --base main", { size: 11.5, weight: 600, fill: "#ffd25c", cls: "a-type", delay: 2.1 })}
+    ${rect(16, 152, 242, 64, "#273b46", { r: 10 })}
+    ${t(26, 178, L("Auto-merge: OFF", "Auto-merge: DESACTIVADO"), { size: 12, weight: 800, fill: "#ff9b87" })}
+    ${t(26, 200, L("Never applied straight to prod", "Nunca directo a producción"), { size: 11, weight: 600, fill: "#c9d3da" })}
+  </g>`;
+  return room(L("4. Isolated build", "4. Construcción aislada"), "#f0533c", body,
+    L("Isolated build: either a candidate skill saved inactive with its cited source, or a code edit built in an isolated branch and Pull Request with auto-merge off, never applied straight to production.", "Construcción aislada: ya sea una skill candidata guardada inactiva con su fuente citada, o un cambio de código en rama y Pull Request aislado sin auto-merge, nunca aplicado directo a producción."));
 }
 
 function testChamber(L) {
-  const lanes = [[L("Current", "Actual"), "#9aa8b5", 118], [L("Candidate", "Candidata"), VIOLET, 198]];
-  const cols = [L("New games", "Juegos nuevos"), L("Old: web research", "Viejas: búsqueda web")];
+  const lanes = [[L("Before", "Antes"), "#9aa8b5", 118], [L("With change", "Con cambio"), VIOLET, 198]];
+  const cols = [L("Target check", "Objetivo"), L("Existing checks", "Lo que ya funcionaba")];
   const outcome = [
     [[false, false, true, false], [true, true, true, true]],
     [[true, true, true, false], [true, true, true, true]],
@@ -164,20 +147,20 @@ function testChamber(L) {
       body += `<g class="a-pop"${d(0.3 + li * 0.25 + i * 0.18 + ci * 0.9)}>${rect(x - 13, y - 22, 26, 44, ok ? OKBG : BADBG, { r: 8 })}${check(x, y, ok, 0.9)}</g>`;
     }));
   });
-  body += t(46, 262, L("Same tasks, never seen before", "Mismas tareas, nunca vistas"), { size: 12, weight: 600, fill: MUTED });
+  body += t(46, 262, L("Exams are only the regression thermometer", "Los exámenes son solo el termómetro de regresión"), { size: 12, weight: 600, fill: MUTED });
   body += `<g transform="translate(470 104)">
-      ${t(0, 0, L("Result", "Resultado"), { size: 12, weight: 800, fill: MUTED })}
+      ${t(0, 0, L("Before → After", "Antes → Después"), { size: 12, weight: 800, fill: MUTED })}
       ${t(0, 26, "1/4 → 3/4", { size: 18, weight: 800, fill: OK })}
-      ${t(0, 44, L("new games", "juegos nuevos"), { size: 11.5, weight: 600, fill: MUTED })}
+      ${t(0, 44, L("target check", "objetivo"), { size: 11.5, weight: 600, fill: MUTED })}
       ${t(0, 78, "4/4 = 4/4", { size: 18, weight: 800 })}
-      ${t(0, 96, L("nothing broke", "nada se rompió"), { size: 11.5, weight: 600, fill: MUTED })}
+      ${t(0, 96, L("0 regressions", "0 regresiones"), { size: 11.5, weight: 600, fill: MUTED })}
       <rect y="112" width="120" height="8" rx="4" fill="#eef2f6"/><rect class="a-grow" y="112" width="84" height="8" rx="4" fill="${OK}"${d(2.2)}/>
-      ${t(0, 138, L("range, not one number", "un rango, no un número"), { size: 11, weight: 600, fill: MUTED })}
+      ${t(0, 138, L("cost logged per run", "costo registrado"), { size: 11, weight: 600, fill: MUTED })}
     </g>`;
   body += `<g transform="translate(482 320)">${rect(-8, -22, 132, 44, "#1c2b33", { r: 12 })}<path d="M10 -6 v-5 a7 7 0 0 1 14 0 v5" stroke="#fff" stroke-width="2.4" fill="none"/>${rect(6, -6, 22, 16, "#fff", { r: 3 })}${t(38, 5, L("Sealed exam", "Examen sellado"), { size: 11.5, weight: 700, fill: "#fff" })}</g>`;
   body += `<path class="a-zap" d="M300 330 l-12 -22 h12 l-10 -20" stroke="#ffd25c" stroke-width="3" fill="none"/>`;
-  return room(L("Test chamber", "Cámara de pruebas"), "#16a394", body,
-    L("Test chamber: the current version and the candidate skill solve the same unseen tasks. On new games the candidate goes from 1 of 4 to 3 of 4; on old web research tasks both get 4 of 4, so nothing broke. The final exam stays sealed.", "Cámara de pruebas: la versión actual y la habilidad candidata resuelven las mismas tareas nunca vistas. En juegos nuevos la candidata pasa de 1 de 4 a 3 de 4; en las viejas de búsqueda web ambas sacan 4 de 4, así que nada se rompió. El examen final sigue sellado."));
+  return room(L("5. Regression thermometer", "5. Termómetro de regresión"), "#16a394", body,
+    L("Regression thermometer: compares before and after on hidden validation checks to verify nothing that already worked broke, recording real cost while keeping the final exam sealed.", "Termómetro de regresión: compara antes y después en pruebas de validación ocultas para confirmar que nada de lo que ya funcionaba empeoró, registrando el costo real con el examen final sellado."));
 }
 
 function sewingBench(L) {
@@ -185,48 +168,50 @@ function sewingBench(L) {
   body += `<g transform="translate(110 150)">
     <rect width="200" height="120" rx="22" fill="#f6f3ff" stroke="${VIOLET}" stroke-width="3" class="a-glow"/>
     <circle cx="34" cy="34" r="10" fill="${VIOLET}"/>
-    ${t(54, 40, L("Explore first", "Primero explora"), { size: 16, weight: 800 })}
+    ${t(54, 40, L("Skill or PR", "Skill o PR"), { size: 16, weight: 800 })}
     <path d="M18 70 h164" stroke="${VIOLET}" stroke-width="2" stroke-dasharray="7 6" class="a-flow"/>
-    ${t(18, 98, L("a written skill · v1", "una habilidad escrita · v1"), { size: 12, weight: 600, fill: MUTED })}
+    ${t(18, 98, L("waits for human gate", "espera puerta humana"), { size: 12, weight: 600, fill: MUTED })}
   </g>
   <path d="M310 190 C 340 190, 345 150, 368 150" stroke="#9aa8b5" stroke-width="2" fill="none"/>`;
   body += `<g transform="translate(368 92) rotate(4)">
     <rect width="230" height="128" rx="12" fill="#fff" stroke="#d3dde7" stroke-width="2"/>
     <circle cx="16" cy="64" r="6" fill="#fff" stroke="#9aa8b5" stroke-width="2"/>
-    ${t(34, 30, L("SCOPE", "ALCANCE"), { size: 11, weight: 800, fill: MUTED })}
-    ${t(34, 50, L("new puzzle games only", "solo juegos nuevos"), { size: 13.5, weight: 700 })}
-    ${t(34, 82, L("VALIDITY", "VIGENCIA"), { size: 11, weight: 800, fill: MUTED })}
-    ${t(34, 102, L("tested with rules v1", "probada con reglas v1"), { size: 13.5, weight: 700 })}
+    ${t(34, 30, L("SOURCE + THERMOMETER", "FUENTE + TERMÓMETRO"), { size: 10.5, weight: 800, fill: MUTED })}
+    ${t(34, 50, L("URL cited · 0 regressions", "URL citada · 0 regresiones"), { size: 12.5, weight: 700 })}
+    ${t(34, 82, L("HUMAN GATE", "PUERTA HUMANA"), { size: 10.5, weight: 800, fill: MUTED })}
+    ${t(34, 102, L("no auto-activate / no merge", "sin activar ni fusionar solo"), { size: 12.5, weight: 700 })}
   </g>`;
-  body += `<g transform="translate(470 270) rotate(-8)"><g class="a-stamp"><rect x="-82" y="-22" width="164" height="44" rx="10" fill="none" stroke="${OK}" stroke-width="3"/>${t(0, 6, L("APPROVED BY A PERSON", "APROBADA POR UNA PERSONA"), { size: 11, weight: 800, fill: OK, anchor: "middle" })}</g></g>`;
-  const lines = [L("10:02 candidate created", "10:02 candidata creada"), L("10:40 passed the lab", "10:40 pasó el laboratorio"), L("11:05 approved, sewn on", "11:05 aprobada, cosida")];
-  body += `<g transform="translate(40 60)"><rect width="230" height="78" rx="10" fill="#1c2b33"/>${t(14, 20, L("Log · can't be edited", "Registro · no se edita"), { size: 11, weight: 800, fill: "#9fd3ff" })}${lines.map((s, i) => t(14, 40 + i * 15, s, { size: 11, weight: 500, fill: "#e6edf3", cls: "a-type", delay: 0.6 + i * 0.7 })).join("")}</g>`;
-  return room(L("Sewing bench", "Mesa de costura"), "#22b864", body,
-    L("Sewing bench: the skill 'Explore first' carries a tag with its scope (new puzzle games only) and its validity (tested with rules v1). A green stamp says approved by a person, and a log that can't be edited records every step.", "Mesa de costura: la habilidad «Primero explora» lleva una etiqueta con su alcance (solo juegos nuevos) y su vigencia (probada con reglas v1). Un sello verde dice aprobada por una persona y un registro que no se edita anota cada paso."));
+  body += `<g transform="translate(470 270) rotate(-8)"><g class="a-stamp"><rect x="-82" y="-22" width="164" height="44" rx="10" fill="none" stroke="${OK}" stroke-width="3"/>${t(0, 6, L("APPROVED BY A PERSON", "APROBADO POR PERSONA"), { size: 11, weight: 800, fill: OK, anchor: "middle" })}</g></g>`;
+  const lines = [L("10:02 observed + filtered", "10:02 observó + filtró"), L("10:06 built + 0 regressions", "10:06 construyó + 0 regresiones"), L("10:12 approved by human", "10:12 aprobado por humano")];
+  body += `<g transform="translate(40 60)"><rect width="230" height="78" rx="10" fill="#1c2b33"/>${t(14, 20, L("Live panel log · immutable", "Bitácora viva · inmutable"), { size: 11, weight: 800, fill: "#9fd3ff" })}${lines.map((s, i) => t(14, 40 + i * 15, s, { size: 11, weight: 500, fill: "#e6edf3", cls: "a-type", delay: 0.6 + i * 0.7 })).join("")}</g>`;
+  return room(L("6. Human approval", "6. Aprobación humana"), "#22b864", body,
+    L("Human approval: a candidate skill or isolated code PR waits with its cited source and regression check. Nothing activates, merges or publishes without a person's explicit approval.", "Aprobación humana: una skill candidata o un PR aislado de código espera con su fuente citada y termómetro de regresión. Nada se activa, fusiona ni publica sin aprobación humana."));
 }
 
 function directorDesk(L) {
-  // where it fails most (an illustration, not a result) → the models on the key → the plan inside the cap
-  const exams = [[L("Code", "Código"), 0.55, "#3b7bf0"], [L("Terminal", "Terminal"), 0.7, "#16a394"], [L("Reasoning", "Razonamiento"), 0.8, "#e8682f"], [L("Web", "Web"), 0.75, "#9b5de5"], [L("Research", "Investigación"), 0.85, "#b58100"]];
+  // Phase 3: ONE incorporation proposed per cycle (skill or code), with cited source, expected gain, measurement plan and $0.50 cap
   let body = `<g transform="translate(30 62)">${rect(0, 0, 210, 236, "#fff", { r: 16, stroke: "#e1e7ed" })}
-    ${t(16, 26, L("Where it fails most", "Dónde falla más"), { size: 12.5, weight: 800 })}`;
-  exams.forEach(([name, v, c], i) => {
-    const y = 50 + i * 36;
-    body += `${t(16, y + 12, name, { size: 11.5, weight: 700, fill: MUTED })}<rect x="100" y="${y}" width="94" height="14" rx="7" fill="#eef2f6"/><rect class="a-grow" x="100" y="${y}" width="${(94 * v).toFixed(0)}" height="14" rx="7" fill="${c}"${d(0.3 + i * 0.2)}/>`;
-  });
-  body += `${t(16, 226, L("lowest score → practice here", "menor calificación → practica aquí"), { size: 10.5, weight: 600, fill: VIOLET })}</g>`;
-  const models = [["Muse Spark", "$", "#0081fb"], ["Muse Wonder", "$$$", VIOLET], ["Spark contributor", "¢", "#9aa8b5"]];
-  body += `<g transform="translate(258 62)">${t(0, 14, L("Models on your key", "Modelos en tu llave"), { size: 12.5, weight: 800 })}`;
-  models.forEach(([m, p, c], i) => { body += chip(0, 28 + i * 44, `${m} · ${p}`, c, { cls: "a-pop", delay: 0.9 + i * 0.25, w: 150 }); });
-  body += `</g><path class="a-flow" d="M412 150 C 432 150, 432 120, 446 120" stroke="${VIOLET}" stroke-width="2" fill="none" stroke-dasharray="6 5"/>`;
-  body += `<g transform="translate(446 62)"><g class="a-pop"${d(1.8)}>${rect(0, 0, 164, 188, "#f6f3ff", { r: 16, stroke: VIOLET, sw: 2.5 })}
-    ${t(14, 26, L("Today's plan", "El plan de hoy"), { size: 13, weight: 800, fill: VIOLET })}
-    ${[[L("Exam", "Examen"), L("Code", "Código")], [L("Model", "Modelo"), "Spark"], [L("Effort", "Esfuerzo"), L("medium", "medio")], [L("Estimate", "Estimado"), "≈ $0.09"]].map(([k, v], i) => `${t(14, 56 + i * 30, k, { size: 11.5, weight: 600, fill: MUTED })}${t(150, 56 + i * 30, v, { size: 12, weight: 800, anchor: "end" })}`).join("")}
-    <rect x="14" y="160" width="136" height="8" rx="4" fill="#e6e0ff"/><rect class="a-grow" x="14" y="160" width="25" height="8" rx="4" fill="${OK}"${d(2.4)}/>
-    ${t(14, 182, L("cap $0.50 · fits", "tope $0.50 · cabe"), { size: 10.5, weight: 700, fill: OK })}</g></g>`;
-  body += chip(258, 262, L("Proposes: see images (only a proposal)", "Propone: ver imágenes (solo propuesta)"), AMBER, { cls: "a-pop", delay: 2.6, w: 352, fill: AMBERBG });
-  return room(L("Director's desk", "Escritorio del director"), VIOLET, body,
-    L("Director's desk: bars show where the agent fails most among five exams, code being the lowest. Three Meta models on the key are listed with their price. The plan card picks the code exam with Muse Spark at medium effort, about $0.09, inside a $0.50 cap. A proposal to see images is marked as only a proposal. This is an illustration, not a result.", "Escritorio del director: unas barras muestran dónde falla más el agente entre cinco exámenes, y código es el más bajo. Se listan tres modelos de Meta de la llave con su precio. La tarjeta del plan elige el examen de código con Muse Spark y esfuerzo medio, unos $0.09, dentro de un tope de $0.50. Una propuesta de ver imágenes aparece marcada como solo propuesta. Es una ilustración, no un resultado."));
+    ${t(16, 26, L("Filtered candidates", "Candidatos filtrados"), { size: 12.5, weight: 800 })}
+    ${chip(14, 46, L("1. Cited finding A", "1. Hallazgo A (URL)"), VIOLET, { cls: "a-pop", delay: 0.2, w: 182, fill: "#f6f3ff" })}
+    ${chip(14, 92, L("2. Cited finding B", "2. Hallazgo B (URL)"), "#9aa8b5", { cls: "a-pop", delay: 0.4, w: 182 })}
+    ${chip(14, 138, L("3. Voice insight C", "3. Voz curada C (URL)"), "#9aa8b5", { cls: "a-pop", delay: 0.6, w: 182 })}
+    ${t(16, 206, L("Picks ONE per cycle", "Propone UNA por ciclo"), { size: 11.5, weight: 800, fill: VIOLET })}
+    ${t(16, 224, L("with source + metric", "con fuente + métrica"), { size: 10.5, weight: 600, fill: MUTED })}
+  </g>`;
+  body += `<path class="a-flow" d="M244 150 H300" stroke="${VIOLET}" stroke-width="2.5" stroke-dasharray="6 5"/>`;
+  body += `<g transform="translate(304 62)"><g class="a-pop"${d(1.0)}>${rect(0, 0, 306, 236, "#f6f3ff", { r: 16, stroke: VIOLET, sw: 2.5 })}
+    ${t(16, 28, L("Today's 1 incorporation", "1 incorporación del ciclo"), { size: 13.5, weight: 800, fill: VIOLET })}
+    ${[
+      [L("Type", "Tipo"), L("Skill or Code", "Skill o Código")],
+      [L("Source", "Fuente"), "https://… (verified)"],
+      [L("Expected gain", "Mejora"), L("Clearer error recovery", "Mejor recuperación")],
+      [L("Thermometer", "Medición"), L("Min regression check", "Chequeo mínimo")],
+    ].map(([k, v], i) => `${t(16, 62 + i * 32, k, { size: 11.5, weight: 700, fill: MUTED })}${t(290, 62 + i * 32, v, { size: 11.5, weight: 800, anchor: "end" })}`).join("")}
+    <rect x="16" y="196" width="274" height="8" rx="4" fill="#e6e0ff"/><rect class="a-grow" x="16" y="196" width="54" height="8" rx="4" fill="${OK}"${d(1.8)}/>
+    ${t(16, 222, L("Cycle cap $0.50 · fits within budget", "Tope $0.50/ciclo · dentro de presupuesto"), { size: 10.5, weight: 700, fill: OK })}
+  </g></g>`;
+  return room(L("3. Decision desk", "3. Escritorio de decisión"), VIOLET, body,
+    L("Decision desk: Muse Wonder selects ONE incorporation per cycle from the filtered findings, specifying whether it is a skill or code change, its cited source, expected improvement, regression measurement plan and $0.50 cap.", "Escritorio de decisión: Muse Wonder elige UNA incorporación por ciclo entre los hallazgos filtrados, indicando si es skill o código, su fuente citada, la mejora esperada, cómo se medirá la regresión y el tope de $0.50."));
 }
 
 function sweLab(L) {
@@ -344,7 +329,7 @@ function horizonLab(L) {
   return room(L("Time-horizon observatory", "Observatorio del horizonte"), "#8a7dff", body, L("METR time-horizon lab: a chart with task length for a skilled person on a log scale (1 minute to 1 day) and success rate from 0 to 100%. A newer model's S-shaped curve sits to the right of an older one; where it crosses 50% is its time horizon.", "Laboratorio del horizonte de METR: una gráfica con la duración de la tarea para una persona experta en escala logarítmica (de 1 minuto a 1 día) y la tasa de éxito de 0 a 100%. La curva en S de un modelo más nuevo queda a la derecha de una vieja; donde cruza el 50% es su horizonte de tiempo."));
 }
 
-const STEP_SCENES = [directorDesk, measureBench, researchDesk, failureLab, testChamber, sewingBench];
+const STEP_SCENES = [observeDesk, researchDesk, directorDesk, failureLab, testChamber, sewingBench];
 const BENCH_SCENES = { swe: sweLab, terminal: terminalLab, arc: arcLab, web: webLab, research: researchLab, horizon: horizonLab };
 
 /** @param {number} i @param {"en"|"es"} lang */

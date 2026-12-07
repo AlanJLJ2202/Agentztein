@@ -77,8 +77,8 @@ if (cyc) {
   document.addEventListener("visibilitychange", schedule);
   document.addEventListener("lang:change", label);
   new IntersectionObserver(([e]) => { inView = e.isIntersecting; schedule(); }, { threshold: 0.35 }).observe(cyc);
-  // the hero badge ("watches Hacker News") lands on the research phase
-  document.querySelector(".hn-pill")?.addEventListener("click", () => show(1));
+  // the hero badge ("reads HN, GitHub Trending, arXiv, HF and AI voices") lands on phase 1 (Observe)
+  document.querySelector(".hn-pill")?.addEventListener("click", () => show(0));
   label();
   show(0);
 }

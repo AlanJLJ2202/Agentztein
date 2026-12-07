@@ -12,19 +12,20 @@ import { CAP_KEY, savedCap } from "./Companion.js";
 import { useLive } from "./live.js";
 import { Memory } from "./Memory.js";
 import { Approval, ChangeTag, skillKind, Tldr } from "./Process.js";
+import { RUNNING_PHASES } from "./story.js";
 
 const E = (en: string, es: string): Text => ({ en, es });
 const L = {
-  kicker: E("Real cycle · your Meta key", "Ciclo real · tu llave de Meta"),
-  title: E("The agent improves itself", "El agente se mejora a sí mismo"),
+  kicker: E("Radar-first cycle · your Meta key", "Ciclo radar-first · tu llave de Meta"),
+  title: E("Trends & voices first, exams only as thermometer", "Tendencias y voces primero, exámenes solo como termómetro"),
   lead: E(
-    "It takes an exam it can't see the answers to, studies its own mistakes, writes itself a new skill, takes the exam again and shows you the result. The harness throws out anything that doesn't help; what helps waits for your approval.",
-    "Presenta un examen cuyas respuestas no ve, estudia sus propios errores, se escribe una habilidad nueva, vuelve a presentar el examen y te muestra el resultado. El arnés descarta lo que no ayuda; lo que ayuda espera tu aprobación.",
+    "First Agentztein observes HN, GitHub Trending, arXiv, Hugging Face and curated AI voices, filters findings with source citations, decides ONE incorporation (skill or code), builds it isolated, runs a minimum regression thermometer, and waits for your approval.",
+    "Primero observa HN, GitHub Trending, arXiv, Hugging Face y voces curadas de IA, filtra hallazgos con fuente citada, decide UNA incorporación (skill o código), la construye aislada, corre el termómetro mínimo de regresión y espera tu aprobación.",
   ),
   families: E("Meta families on your key", "Familias de Meta en tu llave"),
   roles: {
-    wonder: E("plans: writes the skills", "planifica: escribe las habilidades"),
-    spark: E("executes: takes the exams", "ejecuta: presenta los exámenes"),
+    wonder: E("filters, decides & builds skills", "filtra, decide y redacta skills"),
+    spark: E("runs regression checks", "corre el termómetro de regresión"),
     "spark-contributor": E("cheaper executor", "ejecutor más barato"),
     glimmer: E("light executor", "ejecutor ligero"),
     "spark-open": E("open weights", "pesos abiertos"),
@@ -34,38 +35,39 @@ const L = {
   available: E("on your key", "en tu llave"),
   notListed: E("not listed", "no aparece"),
   tryIt: E("try it", "pruébalo"),
-  scenario: E("Exam", "Examen"),
+  scenario: E("Regression thermometer", "Termómetro de regresión"),
   executor: E("Executor", "Ejecutor"),
   planner: E("Planner", "Planificador"),
   effort: E("Executor effort", "Esfuerzo del ejecutor"),
   guidance: E("Your guidance (optional)", "Tu guía (opcional)"),
-  guidancePh: E("e.g. focus on the export line; the unit matters", "p. ej. enfócate en la línea de exportación; la unidad importa"),
+  guidancePh: E("e.g. prioritize agent memory or tool reliability", "p. ej. prioriza memoria de agentes o confiabilidad de herramientas"),
   speak: E("Dictate", "Dictar"),
   stop: E("Stop", "Detener"),
   transcribing: E("Transcribing…", "Transcribiendo…"),
-  start: E("Start a cycle", "Iniciar un ciclo"),
+  start: E("Start radar-first cycle", "Iniciar ciclo radar-first"),
   running: E("Working…", "Trabajando…"),
   resume: E("Continue", "Continuar"),
   needKey: E("Connect your Meta key in Settings first.", "Primero conecta tu llave de Meta en Ajustes."),
-  modeMine: E("I choose", "Yo elijo"),
-  modeAuto: E("Let it decide", "Que él decida"),
+  modeMine: E("Pick thermometer", "Elegir termómetro"),
+  modeAuto: E("Full radar-first", "Radar-first automático"),
   autoLead: E(
-    "Muse Wonder looks at where it fails most, which Meta models your key has and what each would cost, and picks the exam, the model and the effort by itself. It can also propose new abilities (seeing images, listening…). It never goes over the cap.",
-    "Muse Wonder mira dónde falla más, qué modelos de Meta tiene tu llave y cuánto costaría cada uno, y elige solo el examen, el modelo y el esfuerzo. También puede proponer habilidades nuevas (ver imágenes, escuchar…). Nunca pasa del tope.",
+    "Muse Wonder reads live findings from the 5 radar sources, filters them with cited sources, proposes ONE incorporation (skill or code) and chooses the minimal regression thermometer within your spending cap.",
+    "Muse Wonder lee hallazgos en vivo de las 5 fuentes del radar, los filtra con fuente citada, propone UNA incorporación (skill o código) y elige el termómetro mínimo de regresión dentro de tu tope de gasto.",
   ),
   cap: E("Spending cap for this cycle (USD)", "Tope de gasto de este ciclo (USD)"),
   capHelp: E("If a step could go over it, the cycle stops cleanly. Your monthly budget still applies.", "Si un paso pudiera pasarlo, el ciclo se detiene limpio. Tu presupuesto mensual sigue aplicando."),
   planTitle: E("What it decided", "Lo que decidió"),
   proposals: E("It proposes", "Propone"),
-  proposalNote: E("Proposals only: nothing new switches on without a person.", "Solo propuestas: nada nuevo se enciende sin una persona."),
+  proposalNote: E("Proposals only: nothing activates or merges without a person.", "Solo propuestas: nada se activa ni fusiona sin una persona."),
   capability: { vision: E("See images", "Ver imágenes"), image: E("Draw", "Dibujar"), voice: E("Listen", "Escuchar"), code: E("Change its code", "Cambiar su código"), web: E("Search the web", "Buscar en la web"), memory: E("Remember more", "Recordar más") } as Record<string, Text>,
   watch: E("Watch it in 3D", "Verlo en 3D"),
   phases: [
-    { id: "plan", t: E("Decides", "Decide"), d: E("only when you let it choose; it may dream first", "solo si lo dejas elegir; antes puede soñar") },
-    { id: "baseline", t: E("First exam", "Primer examen"), d: E("practice + validation, with today's skills", "práctica + validación, con las habilidades de hoy") },
-    { id: "propose", t: E("Writes a skill", "Escribe una habilidad"), d: E("the planner studies the practice mistakes", "el planificador estudia los errores de práctica") },
-    { id: "validate", t: E("Exam again", "Examen de nuevo"), d: E("validation, now with the candidate", "validación, ahora con la candidata") },
-    { id: "awaiting", t: E("Your decision", "Tu decisión"), d: E("only if the harness passed it", "solo si el arnés la aprobó") },
+    { id: "observe", t: E("1. Observe", "1. Observa"), d: E("HN, GitHub Trending, arXiv, Hugging Face and curated voices", "HN, GitHub Trending, arXiv, Hugging Face y voces curadas") },
+    { id: "filter", t: E("2. Filter", "2. Filtra"), d: E("incorporate / watch / skip with 1-line reason + source", "incorporar / vigilar / descartar con razón en 1 línea + fuente") },
+    { id: "decide", t: E("3. Decide", "3. Decide"), d: E("proposes ONE incorporation (skill or code) + measurement plan", "propone UNA incorporación (skill o código) + cómo se medirá") },
+    { id: "build", t: E("4. Build isolated", "4. Construye aislado"), d: E("inactive candidate skill or isolated branch/PR", "skill candidata inactiva o rama/PR aislado") },
+    { id: "measure", t: E("5. Measure", "5. Se mide"), d: E("regression thermometer: before / after + cost", "termómetro de regresión: antes / después y costo") },
+    { id: "awaiting", t: E("6. Human approval", "6. Aprobación humana"), d: E("nothing activates, merges or publishes without you", "nada se activa, fusiona ni publica sin ti") },
   ],
   before: E("before", "antes"),
   after: E("with the candidate", "con la candidata"),
@@ -78,15 +80,19 @@ const L = {
   forCtx: E("for", "para"),
   why: E("Why", "Por qué"),
   diffNew: E("new version", "versión nueva"),
-  verdictPass: E("The harness passed it: it clearly improves its context and doesn't hurt the other.", "El arnés la aprobó: mejora claramente su contexto y no empeora el otro."),
-  verdictNoGain: E("Rejected by the harness: it didn't improve its context enough.", "Rechazada por el arnés: no mejoró lo suficiente su contexto."),
-  verdictRegression: E("Rejected by the harness: it made another context worse.", "Rechazada por el arnés: empeoró otro contexto."),
+  verdictPass: E("Regression thermometer passed: zero regressions.", "Termómetro de regresión aprobado: cero regresiones."),
+  verdictNoGain: E("Rejected by the harness.", "Rechazada por el arnés."),
+  verdictRegression: E("Rejected by the harness: it broke something that already worked.", "Rechazada por el arnés: rompió algo que ya funcionaba."),
   approve: E("Approve: the agent starts using it", "Aprobar: el agente empieza a usarla"),
   reject: E("Reject", "Rechazar"),
   outcome: {
-    "nothing-to-learn": E("Perfect score: nothing to learn here.", "Calificación perfecta: no hay nada que aprender aquí."),
-    "planner-failed": E("The planner's answer wasn't a usable skill. Nothing changed.", "La respuesta del planificador no fue una habilidad usable. No cambió nada."),
-    "harness-rejected": E("The harness threw this candidate out. Nothing changed.", "El arnés descartó esta candidata. No cambió nada."),
+    "nothing-to-incorporate": E("Filtered today's sources: nothing worth incorporating right now.", "Filtró las fuentes de hoy: nada amerita incorporarse todavía."),
+    "no-sources": E("No verifiable sources responded. Nothing enters without a source.", "Ninguna fuente verificable respondió. Nada entra sin fuente."),
+    "code-needs-setup": E("Code proposal ready, but GitHub Actions CI is not configured yet.", "Propuesta de código lista, pero falta configurar GitHub Actions CI."),
+    "code-dispatch-failed": E("Could not start the isolated code sandbox.", "No se pudo arrancar el sandbox aislado de código."),
+    "nothing-to-learn": E("Nothing to change on this check.", "No había nada que cambiar en esta medición."),
+    "planner-failed": E("The candidate skill couldn't be read. Nothing changed.", "La skill candidata no se pudo leer. No cambió nada."),
+    "harness-rejected": E("The regression thermometer rejected this candidate. Nothing changed.", "El termómetro de regresión descartó esta candidata. No cambió nada."),
     approved: E("Approved: the agent now uses this skill.", "Aprobada: el agente ya usa esta habilidad."),
     rejected: E("You rejected it. Nothing changed.", "La rechazaste. No cambió nada."),
     "run-budget": E("It reached this cycle's spending cap and stopped. Nothing changed.", "Llegó al tope de gasto de este ciclo y se detuvo. No cambió nada."),
@@ -98,20 +104,20 @@ const L = {
   status: { candidate: E("candidate", "candidata"), active: E("active", "activa"), rejected: E("rejected", "rechazada"), retired: E("retired", "retirada") } as Record<string, Text>,
   retire: E("Retire", "Retirar"),
   emblem: E("Emblem with Muse Image", "Emblema con Muse Image"),
-  exam: E("Sealed exam", "Examen sellado"),
-  examLead: E("Held-out records it has never seen, with and without its skills. Two calls.", "Registros reservados que nunca ha visto, con y sin sus habilidades. Dos llamadas."),
-  runExam: E("Take the sealed exam", "Presentar el examen sellado"),
+  exam: E("Sealed regression thermometer", "Termómetro sellado de regresión"),
+  examLead: E("Held-out records it has never seen, with and without its active skills, purely to verify nothing regressed. Two calls.", "Registros reservados que nunca ha visto, con y sin sus habilidades activas, solo para comprobar que no empeoró. Dos llamadas."),
+  runExam: E("Run regression thermometer", "Correr termómetro sellado"),
   bare: E("without skills", "sin habilidades"),
   withSkills: E("with its skills", "con sus habilidades"),
   overBudget: E("Stopped by the harness: this step could go over your monthly budget.", "Detenido por el arnés: este paso podría pasarse de tu presupuesto mensual."),
   spent: E("spent this month", "gastado este mes"),
   honest: E(
-    "What changes here: it writes itself skills, short scoped instructions, versioned and reversible. In “Its code” it can also rewrite its own core, behind a judge. It never touches the app or the weights of Meta's models.",
-    "Qué cambia aquí: se escribe habilidades, instrucciones cortas con alcance, versionadas y reversibles. En «Su código» también puede reescribir su núcleo, con un juez. Nunca toca la app ni los pesos de los modelos de Meta.",
+    "What changes here: trends and voices drive candidate skills (scoped text) or isolated code PRs in “Its code”. Exams only check for regressions. Nothing activates or merges without your approval.",
+    "Qué cambia aquí: tendencias y voces disparan skills candidatas (texto con alcance) o PRs de código aislados en «Su código». Los exámenes solo verifican regresiones. Nada se activa ni fusiona sin tu aprobación.",
   ),
 };
 
-const RUNNING = ["dream", "plan", "baseline", "propose", "validate"];
+const RUNNING = RUNNING_PHASES;
 const pct = (s?: { correct: number; total: number }) => (s && s.total ? Math.round((100 * s.correct) / s.total) : 0);
 
 function Icon({ d, size = 18 }: { d: string; size?: number }) {
@@ -310,7 +316,13 @@ export function Agent({ client, go, lang }: { client: Api; go: (t: Tab) => void;
     { key: "voice", name: "Muse Voice Transcribe", id: null },
     { key: "image", name: "Muse Image", id: null },
   ];
-  const phaseIdx = job ? (job.phase === "done" ? (job.state.verdict ? 5 : job.state.candidate ? 4 : job.state.before ? 2 : 1) : ["plan", "baseline", "propose", "validate", "awaiting"].indexOf(job.phase === "dream" ? "plan" : job.phase)) : -1;
+  const phaseOrder = ["observe", "filter", "decide", "build", "measure", "awaiting"];
+  const legacyOrder: Record<string, number> = { dream: 0, plan: 2, baseline: 4, propose: 3, validate: 4 };
+  const phaseIdx = job
+    ? job.phase === "done"
+      ? (job.state.verdict || job.state.codeRun ? 6 : job.state.decision ? 4 : job.state.filtered ? 2 : 1)
+      : (phaseOrder.includes(job.phase) ? phaseOrder.indexOf(job.phase) : (legacyOrder[job.phase] ?? 0))
+    : -1;
   const skillsBy = (sid: string) => data.skills.filter((s) => s.scenario === sid);
   const delta = (s: Skill) => (s.verdict ? s.verdict.deltas[s.verdict.target] ?? 0 : 0);
 
@@ -341,7 +353,7 @@ export function Agent({ client, go, lang }: { client: Api; go: (t: Tab) => void;
       ) : (
         <div className="agent-grid">
           <div className="runbox agent-ctl">
-            <p className="stepq"><span>1</span>{t(E("Who chooses what it practices?", "¿Quién elige qué practica?"))}</p>
+            <p className="stepq"><span>1</span>{t(E("How should this cycle run?", "¿Cómo corre este ciclo?"))}</p>
             <div className="seg" role="tablist" aria-label={t(L.modeAuto)}>
               <button type="button" role="tab" aria-selected={auto} onClick={() => setAuto(true)} disabled={busy}>✦ {t(L.modeAuto)}</button>
               <button type="button" role="tab" aria-selected={!auto} onClick={() => setAuto(false)} disabled={busy}>{t(L.modeMine)}</button>
@@ -404,7 +416,7 @@ export function Agent({ client, go, lang }: { client: Api; go: (t: Tab) => void;
               {busy ? <span className="spin light" aria-hidden="true" /> : <Icon d={I.play} size={16} />}
               {busy ? t(L.running) : t(L.start)}
             </button>
-            {!busy && <p className="fine">{t(E("What happens next: it takes an exam, studies its mistakes, writes a skill and tests it. You watch it live in the Process tab (a TL;DR, its thinking and its network), and only you approve the result.", "Qué pasa después: presenta un examen, estudia sus errores, escribe una habilidad y la prueba. Lo ves en vivo en la pestaña Proceso (un TL;DR, su pensamiento y su red) y solo tú apruebas el resultado."))}</p>}
+            {!busy && <p className="fine">{t(E("What happens next: 1) observes trends & curated voices, 2) filters with cited sources, 3) proposes ONE incorporation (skill or code), 4) builds isolated, 5) runs the regression thermometer, 6) waits for your approval.", "Qué pasa después: 1) observa tendencias y voces curadas, 2) filtra con fuente citada, 3) propone UNA incorporación (skill o código), 4) la construye aislada, 5) corre el termómetro de regresión, 6) espera tu aprobación."))}</p>}
             <p className="muted small">${data.budget.spent.toFixed(4)} / ${data.budget.monthly.toFixed(2)} {t(L.spent)}</p>
             {error && <p className="error" role="alert">{error}</p>}
           </div>
@@ -413,18 +425,18 @@ export function Agent({ client, go, lang }: { client: Api; go: (t: Tab) => void;
             {job && jobSc ? (
               <>
                 <ol className="steps">
-                  {L.phases.map((p, i) => (job.state.auto || i > 0) && (
+                  {L.phases.map((p, i) => (
                     <li key={p.id} className={i < phaseIdx ? "done" : i === phaseIdx ? (job.phase === "done" ? "done" : "now") : ""}>
-                      <span className="sn">{i < phaseIdx || (i === phaseIdx && job.phase === "done") ? <Icon d={I.check} size={14} /> : job.state.auto ? i + 1 : i}</span>
+                      <span className="sn">{i < phaseIdx || (i === phaseIdx && job.phase === "done") ? <Icon d={I.check} size={14} /> : i + 1}</span>
                       <div><b>{t(p.t)}</b><small>{t(p.d)}</small></div>
                       {i === phaseIdx && RUNNING.includes(job.phase) && busy && <span className="spin" aria-hidden="true" />}
                     </li>
                   ))}
                 </ol>
-                <p className="small muted">{jobSc.title} · {job.planner} → {job.executor}{job.effort ? ` (${job.effort})` : ""} · ${Number(job.state.cost ?? 0).toFixed(4)}{job.state.maxCost ? ` / $${job.state.maxCost.toFixed(2)}` : ""} {t(L.cost)}</p>
+                <p className="small muted">{job.state.decision?.title ?? jobSc.title} · {job.planner} → {job.executor}{job.effort ? ` (${job.effort})` : ""} · ${Number(job.state.cost ?? 0).toFixed(4)}{job.state.maxCost ? ` / $${job.state.maxCost.toFixed(2)}` : ""} {t(L.cost)}</p>
                 <Tldr job={mtJob(job, mt)} sc={jobSc} compact />
                 {RUNNING.includes(job.phase) && !busy && <button type="button" className="btn small ghost" onClick={() => void resume()}>{t(L.resume)}</button>}
-                <Approval job={mtJob(job, mt)} raw={job} sc={jobSc} onDecide={decide} />
+                <Approval job={mtJob(job, mt)} raw={job} sc={jobSc} onDecide={decide} go={go} />
                 <button type="button" className="btn small" onClick={() => go("lab")}>{t(E("See its whole process: thinking, memory and network", "Ver su proceso completo: pensamiento, memoria y red"))} →</button>
               </>
             ) : (

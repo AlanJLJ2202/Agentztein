@@ -28,6 +28,9 @@
     },
     "api/evolve-ci.js": {
       "maxDuration": 30
+    },
+    "api/panel.js": {
+      "maxDuration": 30
     }
   },
   "headers": [

@@ -1,5 +1,24 @@
 import { describe, expect, it } from "vitest";
-import { fetchAiStories, fetchResearch, resetResearchCache, githubUrl, hintCapability, mergeStories, parseArxiv, parseGithub, parseHfPapers, parseTriage, searchUrl, toStory, triagePrompt } from "../src/index.js";
+import {
+  DEFAULT_VOICES,
+  fetchAiStories,
+  fetchResearch,
+  githubUrl,
+  hasVerifiableSource,
+  hintCapability,
+  mergeStories,
+  mergeVoices,
+  parseArxiv,
+  parseGithub,
+  parseHfPapers,
+  parseTriage,
+  parseVoiceFeed,
+  resetResearchCache,
+  searchUrl,
+  toStory,
+  triagePrompt,
+  validateVoiceUrl,
+} from "../src/index.js";
 
 const hit = (id: string, title: string, points: number, extra: Record<string, unknown> = {}) => ({
   objectID: id,
@@ -66,19 +85,32 @@ describe("triage", () => {
     expect(p).toContain('"id": "10"');
   });
 
-  it("keeps only valid items for known ids", () => {
+  it("keeps only valid items with a reason and verifiable source, normalizing incorporate -> experiment", () => {
     const reply = `Sure! {"items":[
       {"id":"10","capability":"none","verdict":"skip","gain":"","cost":"","why":"Not about agents"},
-      {"id":"11","capability":"terminal","verdict":"experiment","gain":"Fewer stuck builds","cost":"A day of runs","why":"Concrete"},
-      {"id":"11","capability":"code","verdict":"watch"},
-      {"id":"99","capability":"code","verdict":"experiment"},
-      {"id":"10","capability":"code","verdict":"adopt"}
+      {"id":"11","capability":"terminal","verdict":"incorporate","gain":"Fewer stuck builds","cost":"A day of runs","why":"Concrete"},
+      {"id":"11","capability":"code","verdict":"watch","why":"Duplicate"},
+      {"id":"99","capability":"code","verdict":"experiment","why":"Unknown"},
+      {"id":"10","capability":"code","verdict":"adopt","why":"Invalid verdict"}
     ]}`;
-    const out = parseTriage(reply, stories.map((s) => s.id));
+    const out = parseTriage(reply, stories);
     expect(out).toEqual([
-      { id: "10", capability: null, verdict: "skip", gain: "", cost: "", why: "Not about agents" },
-      { id: "11", capability: "terminal", verdict: "experiment", gain: "Fewer stuck builds", cost: "A day of runs", why: "Concrete" },
+      { id: "10", capability: null, verdict: "skip", classification: "skip", gain: "", cost: "", why: "Not about agents", source: "hackernews", sourceUrl: "https://example.com/10" },
+      { id: "11", capability: "terminal", verdict: "experiment", classification: "incorporate", gain: "Fewer stuck builds", cost: "A day of runs", why: "Concrete", source: "hackernews", sourceUrl: "https://example.com/11" },
     ]);
+  });
+
+  it("drops items without a verifiable source URL or without a 1-line reason", () => {
+    const first = stories[0];
+    const second = stories[1];
+    if (!first || !second) throw new Error("missing fixture stories");
+    const sourceless = [{ ...first, id: "bad", url: null, discussionUrl: "", hnUrl: "" }];
+    expect(hasVerifiableSource(sourceless[0])).toBe(false);
+    const out = parseTriage(
+      JSON.stringify({ items: [{ id: "bad", verdict: "incorporate", why: "No link" }, { id: "11", verdict: "watch", why: "  " }] }),
+      [...sourceless, second],
+    );
+    expect(out).toEqual([]);
   });
 
   it("rejects replies without JSON", () => {
@@ -102,12 +134,49 @@ describe("Meta models", () => {
   });
 });
 
+describe("curated AI/tech voices", () => {
+  it("ships curated public feeds and validates safe HTTPS URLs", () => {
+    expect(DEFAULT_VOICES.length).toBeGreaterThanOrEqual(7);
+    expect(validateVoiceUrl("https://simonwillison.net/atom/everything/")).toBe("https://simonwillison.net/atom/everything/");
+    expect(validateVoiceUrl("http://localhost:8080/feed")).toBeNull();
+    expect(validateVoiceUrl("https://127.0.0.1/rss")).toBeNull();
+    expect(validateVoiceUrl("https://169.254.169.254/latest")).toBeNull();
+    expect(validateVoiceUrl("javascript:alert(1)")).toBeNull();
+  });
+
+  it("parses Atom and RSS 2.0 feeds and drops entries without a verifiable URL", () => {
+    const voice = DEFAULT_VOICES[0];
+    const hamel = DEFAULT_VOICES[3];
+    if (!voice || !hamel) throw new Error("missing default voices");
+    const atom = `<feed><entry><title>Designing reliable AI agent harnesses</title><link rel="alternate" href="https://simonwillison.net/2026/agent-harness/"/><updated>2026-11-02T10:00:00Z</updated><summary>Practical patterns for LLM tool loops.</summary></entry><entry><title>No link post</title><summary>LLM evals</summary></entry></feed>`;
+    const items = parseVoiceFeed(atom, voice);
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({ source: "voices", author: voice.name, url: "https://simonwillison.net/2026/agent-harness/" });
+
+    const rss = `<rss><channel><item><title>AI Agent Evals in Production</title><link>https://hamel.dev/evals/</link><pubDate>Mon, 02 Nov 2026 10:00:00 GMT</pubDate><description>How to catch regressions early.</description></item></channel></rss>`;
+    const rssItems = parseVoiceFeed(rss, hamel);
+    expect(rssItems).toHaveLength(1);
+    expect(rssItems[0]).toMatchObject({ source: "voices", url: "https://hamel.dev/evals/" });
+  });
+
+  it("merges built-in defaults with user overrides and custom voices", () => {
+    const merged = mergeVoices([
+      { id: "v-override", name: "Simon Willison", feedUrl: "https://simonwillison.net/atom/everything/", enabled: false },
+      { id: "v-custom", name: "Custom Voice", feedUrl: "https://example.org/ai.xml", homeUrl: "https://example.org", role: "AI blog", enabled: true },
+    ]);
+    expect(merged.find((v) => v.feedUrl === "https://simonwillison.net/atom/everything/")?.enabled).toBe(false);
+    expect(merged.find((v) => v.feedUrl === "https://example.org/ai.xml")).toMatchObject({ name: "Custom Voice", enabled: true });
+  });
+});
+
 describe("more sources than Hacker News", () => {
   const ATOM = `<feed><entry><id>http://arxiv.org/abs/2611.01234v2</id><published>2026-11-02T10:00:00Z</published>
     <title>Self-Improving Agents on SWE-bench &amp; Terminal Tasks</title><summary>We study agents that write their own tools.</summary>
     <author><name>Ada L.</name></author></entry>
     <entry><id>http://arxiv.org/abs/2611.09999v1</id><published>2026-11-02T09:00:00Z</published>
     <title>Protein folding with diffusion</title><summary>Biology only.</summary></entry></feed>`;
+  const VOICE_ATOM = `<feed><entry><title>Agent Eval Harness Notes</title><link rel="alternate" href="https://simonwillison.net/2026/evals/"/><updated>2026-11-02T12:00:00Z</updated><summary>LLM agent testing.</summary></entry></feed>`;
+  const ONE_VOICE = [{ id: "voice-simon", name: "Simon Willison", feedUrl: "https://simonwillison.net/atom/everything/", homeUrl: "https://simonwillison.net/", role: "AI tools", enabled: true }];
 
   it("reads arXiv's Atom feed and keeps only what an agent can use", () => {
     const papers = parseArxiv(ATOM);
@@ -115,7 +184,7 @@ describe("more sources than Hacker News", () => {
     expect(papers[0]).toMatchObject({ id: "arxiv:2611.01234", source: "arxiv", title: "Self-Improving Agents on SWE-bench & Terminal Tasks", url: "https://arxiv.org/abs/2611.01234", hint: "code", author: "Ada L." });
   });
 
-  it("reads Hugging Face papers (most upvoted first) and GitHub repositories", () => {
+  it("reads Hugging Face papers (most upvoted first) and GitHub Trending repositories", () => {
     const hf = parseHfPapers([{ paper: { id: "2611.1", title: "A", upvotes: 3, summary: "x" } }, { paper: { id: "2611.2", title: "B benchmark", upvotes: 40 } }, { nope: true }]);
     expect(hf.map((p) => p.id)).toEqual(["hf:2611.2", "hf:2611.1"]);
     expect(hf[0]).toMatchObject({ source: "huggingface", points: 40, url: "https://huggingface.co/papers/2611.2" });
@@ -124,23 +193,25 @@ describe("more sources than Hacker News", () => {
     expect(githubUrl(14, Date.parse("2026-11-04T00:00:00Z"))).toContain(encodeURIComponent("created:>2026-10-21"));
   });
 
-  it("keeps whatever answered and says which source failed", async () => {
+  it("keeps whatever answered across all 5 sources and says which source failed", async () => {
     const f = (async (url: string) => {
       if (url.startsWith("https://hn.algolia.com/")) return Response.json({ hits: [{ objectID: "1", title: "New LLM agent", points: 99, created_at_i: 1 }] });
       if (url.startsWith("https://export.arxiv.org/")) return new Response(ATOM);
       if (url.startsWith("https://huggingface.co/")) return new Response("down", { status: 503 });
+      if (url.startsWith("https://simonwillison.net/")) return new Response(VOICE_ATOM);
       return Response.json({ items: [] });
     }) as unknown as typeof fetch;
     resetResearchCache();
-    const r = await fetchResearch({ fetchImpl: f, retryDelayMs: 0 });
+    const r = await fetchResearch({ fetchImpl: f, retryDelayMs: 0, voices: ONE_VOICE });
     expect(r.sources).toEqual([
       { id: "hackernews", ok: true, count: 1 },
       { id: "arxiv", ok: true, count: 1 },
       { id: "huggingface", ok: false, count: 0 },
       { id: "github", ok: true, count: 0 },
+      { id: "voices", ok: true, count: 1 },
     ]);
-    expect(r.items.map((s) => s.source)).toEqual(["hackernews", "arxiv"]);
-    expect(triagePrompt(r.items)).toContain('"source": "arxiv"');
+    expect(r.items.map((s) => s.source)).toEqual(["hackernews", "arxiv", "voices"]);
+    expect(triagePrompt(r.items)).toContain('"source": "voices"');
   });
 
   it("doesn't break when a source is slow, flaky or down: own time limit, one retry, last good answer", async () => {
@@ -156,25 +227,27 @@ describe("more sources than Hacker News", () => {
       if (host === "export.arxiv.org") return new Promise<Response>((_, reject) => init?.signal?.addEventListener("abort", () => reject(new Error("aborted"))));
       // Hugging Face answers the first time, then is down
       if (host === "huggingface.co") return hfDown ? new Response("down", { status: 503 }) : Response.json([{ paper: { id: "2611.7", title: "An agent benchmark", upvotes: 9 } }]);
+      if (host === "simonwillison.net") return new Response(VOICE_ATOM);
       // GitHub: rate limited once (retried), then fine
       auth.push(String((init?.headers as Record<string, string>)?.authorization ?? ""));
       return calls[host] === 1 ? new Response("slow down", { status: 429 }) : Response.json({ items: [{ full_name: "a/b", html_url: "https://github.com/a/b", stargazers_count: 60 }] });
     }) as unknown as typeof fetch;
     const t0 = Date.now();
-    const first = await fetchResearch({ fetchImpl: f, timeoutMs: 80, retryDelayMs: 0, githubToken: "tok", now: 1_000 });
+    const first = await fetchResearch({ fetchImpl: f, timeoutMs: 80, retryDelayMs: 0, githubToken: "tok", now: 1_000, voices: ONE_VOICE });
     expect(Date.now() - t0).toBeLessThan(2000);
     expect(first.sources).toEqual([
       { id: "hackernews", ok: true, count: 1 },
       { id: "arxiv", ok: false, count: 0 },
       { id: "huggingface", ok: true, count: 1 },
       { id: "github", ok: true, count: 1 },
+      { id: "voices", ok: true, count: 1 },
     ]);
     expect(auth).toEqual(["Bearer tok", "Bearer tok"]);
     hfDown = true;
-    const later = await fetchResearch({ fetchImpl: f, timeoutMs: 80, retryDelayMs: 0, now: 1_000 + 3600_000 });
+    const later = await fetchResearch({ fetchImpl: f, timeoutMs: 80, retryDelayMs: 0, now: 1_000 + 3600_000, voices: ONE_VOICE });
     expect(later.sources.find((s) => s.id === "huggingface")).toEqual({ id: "huggingface", ok: false, count: 1, stale: true });
     expect(later.items.some((s) => s.id === "hf:2611.7")).toBe(true);
-    const muchLater = await fetchResearch({ fetchImpl: f, timeoutMs: 80, retryDelayMs: 0, now: 1_000 + 7 * 3600_000 });
+    const muchLater = await fetchResearch({ fetchImpl: f, timeoutMs: 80, retryDelayMs: 0, now: 1_000 + 7 * 3600_000, voices: ONE_VOICE });
     expect(muchLater.sources.find((s) => s.id === "huggingface")).toEqual({ id: "huggingface", ok: false, count: 0 });
   });
 

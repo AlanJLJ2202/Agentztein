@@ -78,6 +78,13 @@
       "when": 1793773727083,
       "tag": "0010_visits",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1796621000000,
+      "tag": "0011_radar_voices",
+      "breakpoints": true
     }
   ]
 }

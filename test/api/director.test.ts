@@ -2,12 +2,12 @@
 // nothing the model writes can pick a scenario or model that doesn't exist, or go over the cycle's cap.
 import { describe, expect, it } from "vitest";
 import { scenarioOf } from "../../api/_lib/agent.js";
-import { estimateCycle, parseDirection, usableFamilies } from "../../api/_lib/director.js";
+import { decidePrompt, estimateCycle, parseDecision, parseDirection, usableFamilies } from "../../api/_lib/director.js";
 import { cleanTurns, readReply } from "../../api/talk.js";
 
 const families = [
-  { family: "spark", id: "muse-spark-1.3", effort: true, cycle: { manufactura: 0.04, envios: 0.03 } },
-  { family: "wonder", id: "muse-wonder-1.0", effort: false, cycle: { manufactura: 0.6, envios: 0.5 } },
+  { family: "spark", id: "muse-spark-1.3", effort: true, cycle: { manufactura: 0.04, envios: 0.03, codigo: 0.04 } },
+  { family: "wonder", id: "muse-wonder-1.0", effort: false, cycle: { manufactura: 0.6, envios: 0.5, codigo: 0.6 } },
 ];
 const ctx = { scenarios: ["manufactura", "envios"], families, cap: 0.45, fallback: { scenario: "envios", family: "spark" } };
 
@@ -42,6 +42,64 @@ describe("the director's plan", () => {
     const fams = usableFamilies(["muse-spark-1.3", "muse-spark-1.3-contributor"]).map((f) => f.family);
     expect(fams).toContain("spark");
     expect(fams).not.toContain("spark-contributor");
+  });
+});
+
+describe("phase 3 radar-first decision", () => {
+  const sc = scenarioOf("codigo");
+  const bench = sc ? [sc] : [];
+  const findings = [
+    { id: "voice:1", source: "voices", author: "Simon Willison", title: "Reliable agent harnesses", url: "https://simonwillison.net/harness/", capability: "code", gain: "Fewer regressions", cost: "Low", why: "Concrete retry pattern" },
+  ];
+  const famList = [
+    { family: "spark", name: "Muse Spark", id: "muse-spark-1.3", usd: [1.25, 4.25] as [number, number], sees: true, effort: true, cycle: { codigo: 0.04 } },
+    { family: "wonder", name: "Muse Wonder", id: "muse-wonder-1.0", usd: [4, 20] as [number, number], sees: false, effort: false, cycle: { codigo: 0.6 } },
+  ];
+
+  it("proposes ONE incorporation (skill or code) bound to a cited source within the cap", () => {
+    const prompt = decidePrompt({
+      findings,
+      bench,
+      skills: [],
+      core: { version: "core@1", strategy: "single-pass" },
+      families: famList,
+      cap: 0.5,
+      codeReady: true,
+      guidance: "",
+      lang: "es",
+    });
+    expect(prompt).toContain("https://simonwillison.net/harness/");
+    const d = parseDecision(
+      JSON.stringify({
+        kind: "skill",
+        sourceId: "voice:1",
+        title: "Verify diff before verdict",
+        scenario: "codigo",
+        context: sc?.contexts[0]?.id,
+        executor: "spark",
+        effort: "low",
+        expectedGain: "Catches dropped coverage earlier",
+        measurementPlan: "Run validation before/after on codigo",
+        why: "Directly applicable from Simon Willison's post",
+      }),
+      { findings, bench, families: famList, cap: 0.5 },
+    );
+    expect(d).toMatchObject({
+      kind: "skill",
+      sourceId: "voice:1",
+      source: { url: "https://simonwillison.net/harness/" },
+      scenario: "codigo",
+      executor: "muse-spark-1.3",
+      effort: "low",
+      fixes: [],
+    });
+
+    const code = parseDecision(
+      JSON.stringify({ kind: "code", sourceId: "unknown-id", title: "Structured retry", scenario: "invalid", executor: "wonder" }),
+      { findings, bench, families: famList, cap: 0.45 },
+    );
+    expect(code).toMatchObject({ kind: "code", sourceId: "voice:1", scenario: "codigo", executor: "muse-spark-1.3" });
+    expect(code.fixes).toEqual(expect.arrayContaining(["source", "scenario", "over-cap"]));
   });
 });
 

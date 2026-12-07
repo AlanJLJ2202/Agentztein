@@ -1,16 +1,19 @@
-// The research radar's sources besides Hacker News: new papers on arXiv, the papers the community upvotes on
-// Hugging Face, and fast-rising AI repositories on GitHub. All public, no key. Each source can fail on its own (rate
-// limits, outages): the radar keeps whatever answered and says which ones didn't.
+// The research radar's sources: Hacker News, new papers on arXiv, community-upvoted papers on Hugging Face,
+// trending AI repositories on GitHub, and a curated configurable list of AI & tech voices (public RSS/Atom feeds).
+// All public, no private APIs or scraping. Each source can fail on its own: the radar keeps whatever answered and
+// reports which ones didn't.
 import { hintCapability } from "./capabilities.js";
 import { fetchAiStories } from "./hn.js";
+import { DEFAULT_VOICES, fetchVoices } from "./voices.js";
 
-/** @typedef {"hackernews" | "arxiv" | "huggingface" | "github"} Source */
+/** @typedef {"hackernews" | "arxiv" | "huggingface" | "github" | "voices"} Source */
 /** @type {Record<Source, { name: string, home: string }>} */
 export const SOURCES = {
   hackernews: { name: "Hacker News", home: "https://news.ycombinator.com" },
   arxiv: { name: "arXiv", home: "https://arxiv.org/list/cs.AI/recent" },
   huggingface: { name: "Hugging Face Papers", home: "https://huggingface.co/papers" },
-  github: { name: "GitHub", home: "https://github.com/topics/llm" },
+  github: { name: "GitHub Trending", home: "https://github.com/trending" },
+  voices: { name: "Curated AI Voices", home: "https://simonwillison.net" },
 };
 export const SOURCE_IDS = /** @type {Source[]} */ (Object.keys(SOURCES));
 /** How each source shows up in the pages: a short tag in its own color. */
@@ -20,7 +23,23 @@ export const SOURCE_STYLE = {
   arxiv: { short: "arXiv", color: "#b31b1b" },
   huggingface: { short: "HF Papers", color: "#e8a200" },
   github: { short: "GitHub", color: "#1c2b33" },
+  voices: { short: "Voices", color: "#6d5ce8" },
 };
+
+/** Checks that an item carries a verifiable public source (valid source id + http(s) URL). @param {Partial<import("./hn.js").Story> | null | undefined} item */
+export function hasVerifiableSource(item) {
+  if (!item || typeof item !== "object") return false;
+  const src = item.source;
+  if (typeof src !== "string" || !Object.hasOwn(SOURCES, src)) return false;
+  const link = typeof item.url === "string" && /^https?:\/\//i.test(item.url)
+    ? item.url
+    : typeof item.discussionUrl === "string" && /^https?:\/\//i.test(item.discussionUrl)
+      ? item.discussionUrl
+      : typeof item.hnUrl === "string" && /^https?:\/\//i.test(item.hnUrl)
+        ? item.hnUrl
+        : "";
+  return Boolean(link);
+}
 
 /**
  * The live feed for a browser page: the site's own /api/radar?live=1 (every source, cached by the CDN), or only
@@ -122,10 +141,10 @@ export function parseHfPapers(body) {
 
 export const HF_URL = "https://huggingface.co/api/daily_papers?limit=40";
 
-/** GitHub search for AI repositories created in the last `days`, most stars first. */
-export function githubUrl(days = 14, now = Date.now()) {
+/** GitHub public Search API for trending AI/agent repositories created in the last `days`, most stars first. */
+export function githubUrl(days = 7, now = Date.now()) {
   const since = new Date(now - days * 86400_000).toISOString().slice(0, 10);
-  const q = `topic:llm created:>${since} stars:>=50`;
+  const q = `(topic:llm OR topic:ai-agent OR topic:agents) created:>${since} stars:>=30`;
   return `https://api.github.com/search/repositories?q=${encodeURIComponent(q)}&sort=stars&order=desc&per_page=15`;
 }
 
@@ -178,11 +197,12 @@ const transient = (/** @type {number} */ status) => status === 429 || status >= 
  * source has its own time limit (a slow arXiv doesn't take Hacker News down with it), a transient error (429, 5xx,
  * network) is retried once, and a source that still fails falls back to its last good answer from the past few hours
  * (marked `stale`). `githubToken` lifts GitHub's limit for anonymous searches, which a shared server address can hit.
- * @param {{ perSource?: Partial<Record<Source, number>>, fetchImpl?: typeof fetch, signal?: AbortSignal, now?: number, githubToken?: string, timeoutMs?: number, retryDelayMs?: number }} [opts]
+ * Every returned item is guaranteed to have a verifiable source URL.
+ * @param {{ perSource?: Partial<Record<Source, number>>, voices?: import("./voices.js").VoiceSource[], fetchImpl?: typeof fetch, signal?: AbortSignal, now?: number, githubToken?: string, timeoutMs?: number, retryDelayMs?: number }} [opts]
  * @returns {Promise<{ items: import("./hn.js").Story[], sources: { id: Source, ok: boolean, count: number, stale?: boolean }[] }>}
  */
-export async function fetchResearch({ perSource = {}, fetchImpl = fetch, signal, now = Date.now(), githubToken, timeoutMs = SOURCE_TIMEOUT_MS, retryDelayMs = 400 } = {}) {
-  const want = { hackernews: 8, arxiv: 4, huggingface: 4, github: 3, ...perSource };
+export async function fetchResearch({ perSource = {}, voices = DEFAULT_VOICES, fetchImpl = fetch, signal, now = Date.now(), githubToken, timeoutMs = SOURCE_TIMEOUT_MS, retryDelayMs = 400 } = {}) {
+  const want = { hackernews: 6, arxiv: 4, huggingface: 4, github: 4, voices: 5, ...perSource };
   /** @param {string} url @param {"json" | "text"} as @param {Record<string, string>} [extra] @param {AbortSignal} [sig] */
   const get = async (url, as, extra = {}, sig) => {
     const headers = { accept: as === "json" ? "application/json" : "application/atom+xml", ...extra };
@@ -204,17 +224,19 @@ export async function fetchResearch({ perSource = {}, fetchImpl = fetch, signal,
     hackernews: async (sig) => (await fetchAiStories({ limit: want.hackernews, fetchImpl, signal: sig })).map((s) => ({ ...s, source: "hackernews", discussionUrl: s.hnUrl })),
     arxiv: async (sig) => parseArxiv(String(await get(ARXIV_URL, "text", {}, sig))),
     huggingface: async (sig) => parseHfPapers(await get(HF_URL, "json", {}, sig)),
-    github: async (sig) => parseGithub(await get(githubUrl(14, now), "json", gh, sig)),
+    github: async (sig) => parseGithub(await get(githubUrl(7, now), "json", gh, sig)),
+    voices: async (sig) => fetchVoices({ voices, limit: want.voices, fetchImpl, signal: sig }),
   };
   const settled = await Promise.allSettled(SOURCE_IDS.map((id) => run[id](within(signal, timeoutMs))));
   const items = [];
   const sources = [];
   for (const [i, r] of settled.entries()) {
     const id = /** @type {Source} */ (SOURCE_IDS[i]);
-    if (r.status === "fulfilled" && r.value.length) lastGood.set(id, { at: now, items: r.value });
+    const cleanItems = r.status === "fulfilled" ? r.value.filter(hasVerifiableSource) : [];
+    if (r.status === "fulfilled" && cleanItems.length) lastGood.set(id, { at: now, items: cleanItems });
     const old = lastGood.get(id);
     const stale = r.status === "rejected" && old && now - old.at < STALE_MS ? old.items : null;
-    const got = (r.status === "fulfilled" ? r.value : stale ?? []).slice(0, want[id] ?? 4);
+    const got = (r.status === "fulfilled" ? cleanItems : stale ?? []).slice(0, want[id] ?? 4);
     items.push(...got);
     sources.push({ id, ok: r.status === "fulfilled", count: got.length, ...(stale ? { stale: true } : {}) });
   }

@@ -4,11 +4,12 @@
 //   POST { op: "start", runId, token }   once: marks the run building and returns the user's Meta key, models,
 //                                        spending cap, the hypothesis and the user's current core (null = platform)
 //   POST { op: "stage", runId, token, stage }   progress for the app ("building", "judging"…)
-//   POST { op: "finish", runId, token, files, changes, builder, base, head, practice, usage }
-//        the server re-checks the code and the verdict itself; a version that passes becomes the user's active core
+//   POST { op: "finish", runId, token, files, changes, builder, base, head, practice, usage, branch?, commitSha?, prUrl? }
+//        the server re-checks the code and regression thermometer itself; a version that passes stays "candidate"
+//        waiting for mandatory human approval (never auto-activated).
 //   POST { op: "fail", runId, token, error, stage }
 import { costOf } from "@skillab/research";
-import { coreInfo, judge, scanFiles } from "./_lib/core-rules.js";
+import { coreInfo, judgeRegression, scanFiles } from "./_lib/core-rules.js";
 import { hashToken, sameSecret } from "./_lib/cores.js";
 import { db } from "./_lib/db.js";
 import { keyOf } from "./_lib/harnessed.js";
@@ -110,10 +111,13 @@ export const POST = handle(async (request) => {
     const head = score(body.head);
     const verdict = scan.problems.length
       ? { pass: false, reason: "rules", gain: 0, needed: 0, drops: [], problems: scan.problems.slice(0, 10) }
-      : judge(base, head);
+      : judgeRegression(base, head);
     const info = coreInfo(files);
     const changes = typeof body.changes === "string" ? body.changes.slice(0, 8000) : "";
     const builder = body.builder === "forja" ? "forja" : "muse-code";
+    const branch = typeof body.branch === "string" && /^[a-zA-Z0-9._/-]{2,120}$/.test(body.branch) ? body.branch : null;
+    const commitSha = typeof body.commitSha === "string" && /^[0-9a-f]{7,40}$/i.test(body.commitSha) ? body.commitSha : null;
+    const prUrl = typeof body.prUrl === "string" && /^https:\/\/github\.com\/[^/]+\/[^/]+\/pull\/\d+/.test(body.prUrl) ? body.prUrl.slice(0, 300) : null;
     const client = await pool.connect();
     try {
       await client.query("BEGIN");
@@ -126,21 +130,64 @@ export const POST = handle(async (request) => {
       let row = null;
       if (!scan.problems.length) {
         const { rows: ver } = await client.query("SELECT COALESCE(MAX(version), 0)::int AS v FROM app.agent_cores WHERE user_id = $1", [run.user_id]);
-        if (verdict.pass) await client.query("UPDATE app.agent_cores SET status = 'retired', decided_at = now() WHERE user_id = $1 AND status = 'active'", [run.user_id]);
+        // Never auto-activate: a core that passes the regression thermometer stays "candidate" awaiting human approval
         const { rows } = await client.query(
           `INSERT INTO app.agent_cores (user_id, version, files, core_version, strategy, changes, parent_id, run_id, builder, status, verdict, decided_at)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, now()) RETURNING id, version`,
-          [run.user_id, (ver[0]?.v ?? 0) + 1, JSON.stringify(files), info.version, info.strategy, changes, run.base_core_id, run.id, builder,
-            verdict.pass ? "active" : "rejected", JSON.stringify({ ...verdict, base: { correct: base.correct, total: base.total }, head: { correct: head.correct, total: head.total }, seed: head.seed, model: head.model })],
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING id, version, status`,
+          [
+            run.user_id,
+            (ver[0]?.v ?? 0) + 1,
+            JSON.stringify(files),
+            info.version,
+            info.strategy,
+            changes,
+            run.base_core_id,
+            run.id,
+            builder,
+            verdict.pass ? "candidate" : "rejected",
+            JSON.stringify({
+              ...verdict,
+              base: { correct: base.correct, total: base.total },
+              head: { correct: head.correct, total: head.total },
+              seed: head.seed,
+              model: head.model,
+              branch,
+              commitSha,
+              prUrl,
+            }),
+            verdict.pass ? null : new Date().toISOString(),
+          ],
         );
         row = rows[0];
       }
+      const approval = verdict.pass ? "pending" : "rejected";
       await client.query(
         `UPDATE app.evolve_runs SET status = $2, candidate_core_id = $3, cost_usd = cost_usd + $4, detail = detail || $5::jsonb, updated_at = now() WHERE id = $1`,
-        [run.id, verdict.pass ? "passed" : "rejected", row?.id ?? null, cost, JSON.stringify({ stage: "done", verdict, base, head, practice: body.practice ?? null })],
+        [
+          run.id,
+          verdict.pass ? "passed" : "rejected",
+          row?.id ?? null,
+          cost,
+          JSON.stringify({ stage: verdict.pass ? "awaiting" : "done", approval, verdict, base, head, practice: body.practice ?? null, branch, commitSha, prUrl }),
+        ],
       );
+      const jobId = typeof run.proposal?.jobId === "string" && /^[0-9a-f-]{36}$/i.test(run.proposal.jobId) ? run.proposal.jobId : null;
+      if (jobId) {
+        await client.query(
+          `UPDATE app.agent_jobs SET phase = $2, state = state || $3::jsonb, updated_at = now() WHERE id = $1 AND user_id = $4`,
+          [
+            jobId,
+            verdict.pass ? "awaiting" : "done",
+            JSON.stringify({
+              outcome: verdict.pass ? undefined : "harness-rejected",
+              codeRun: { id: run.id, status: verdict.pass ? "passed" : "rejected", approval, coreId: row?.id ?? null, version: row?.version ?? null, verdict, base, head, branch, commitSha, prUrl, costUsd: cost },
+            }),
+            run.user_id,
+          ],
+        );
+      }
       await client.query("COMMIT");
-      return json({ status: verdict.pass ? "passed" : "rejected", verdict, core: row });
+      return json({ status: verdict.pass ? "passed" : "rejected", approval, verdict, core: row, prUrl, branch });
     } catch (err) {
       await client.query("ROLLBACK");
       throw err;

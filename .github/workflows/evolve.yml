@@ -6,9 +6,9 @@
 #   2. measures that core on the practice set and prepares a workshop with only the core
 #   3. Muse Code (`muse exec`) changes it, as an unprivileged user that can't read the repo or the runner's files;
 #      Forja (Muse + function calling) takes over if Muse Code can't run
-#   4. the judge gives the current core and the new one a fresh exam (random seed, held-out profile), each in a
-#      sandboxed child process without the key, and sends everything back: the app re-checks the code and the
-#      verdict and, if it passes, makes it the user's active core
+#   4. the regression thermometer compares the current core and the new one on a fresh exam (random seed, held-out
+#      profile), each in a sandboxed child process without the key; if it passes, creates an isolated branch + PR
+#      (never auto-merged) and reports the candidate back to the app, where it awaits explicit human approval
 #
 # Setup: docs/EVOLVE.md (the only repo secret is EVOLVE_CI_SECRET).
 name: evolve
@@ -32,7 +32,8 @@ concurrency:
   cancel-in-progress: false
 
 permissions:
-  contents: read
+  contents: write
+  pull-requests: write
 
 jobs:
   evolve:
@@ -142,7 +143,7 @@ jobs:
             sudo -u builder env -i PATH="$(dirname "$(command -v node)"):/usr/bin:/bin" HOME=/home/builder bash -c "cd /tmp/workshop && node --test $tests"
           fi
 
-      - name: Fresh exam, current core vs new core
+      - name: Fresh regression exam, current core vs new core
         env:
           META_MODEL: ${{ steps.run.outputs.executor }}
           EVOLVE_CI_SECRET: ${{ secrets.EVOLVE_CI_SECRET }}
@@ -154,13 +155,81 @@ jobs:
           pnpm evolve:bench --core /tmp/workshop/agent-core --set fresh --seed "$seed" --max-usd "${{ steps.caps.outputs.bench }}" --out "$RUN/head.json" &
           wait
 
-      - name: Send the result to the app (it re-checks and decides)
+      - name: Create isolated branch and PR (no auto-merge, awaits human approval)
+        id: pr
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          pass=$(node --input-type=module -e '
+            import { readFileSync } from "node:fs";
+            import { judgeRegression } from "./api/_lib/core-rules.js";
+            const base = JSON.parse(readFileSync(process.argv[1], "utf8"));
+            const head = JSON.parse(readFileSync(process.argv[2], "utf8"));
+            const v = judgeRegression(base, head);
+            console.log(v.pass ? "true" : "false");
+          ' "$RUN/base.json" "$RUN/head.json")
+          if [ "$pass" != "true" ]; then
+            echo "Regression check did not pass: skipping branch/PR creation."
+            exit 0
+          fi
+          branch="evolve/${EVOLVE_RUN_ID}"
+          git config user.name "agentztein[bot]"
+          git config user.email "agentztein-bot@users.noreply.github.com"
+          git checkout -b "$branch"
+          rm -rf packages/agent-core/src packages/agent-core/test
+          cp -r /tmp/workshop/agent-core/. packages/agent-core/
+          rm -rf packages/agent-core/node_modules
+          git add packages/agent-core
+          if git diff --cached --quiet; then
+            echo "No diff against main packages/agent-core: skipping PR."
+            exit 0
+          fi
+          title=$(head -n 1 /tmp/workshop/CHANGES.md 2>/dev/null | sed 's/^#\s*//' | cut -c1-90)
+          [ -n "$title" ] || title="Agentztein core proposal (${EVOLVE_RUN_ID})"
+          git commit -m "evolve: ${title}"
+          sha=$(git rev-parse HEAD)
+          git push "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:refs/heads/${branch}"
+          body_file="$RUN/pr-body.md"
+          {
+            echo "## Propuesta aislada de Agentztein (pendiente de aprobación humana)"
+            echo ""
+            echo "> Este PR fue generado en una rama aislada tras pasar las reglas del arnés y el termómetro de regresión. **Nunca se hace auto-merge ni se activa sin aprobación humana.**"
+            echo ""
+            cat "$RUN/idea.md"
+            echo ""
+            echo "### Cambios propuestos"
+            cat /tmp/workshop/CHANGES.md 2>/dev/null || echo "_Sin resumen_"
+            echo ""
+            echo "### Medición de regresión (antes / después)"
+            node -e '
+              const fs = require("node:fs");
+              const b = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+              const h = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
+              const d = h.correct - b.correct;
+              console.log(`- Antes: **${b.correct}/${b.total}** (${b.core?.version ?? "?"})`);
+              console.log(`- Después: **${h.correct}/${h.total}** (${h.core?.version ?? "?"}) · Δ **${d >= 0 ? "+" : ""}${d}**`);
+              console.log(`- Costo de medición: $${((b.cost || 0) + (h.cost || 0)).toFixed(4)} USD`);
+            ' "$RUN/base.json" "$RUN/head.json"
+          } > "$body_file"
+          pr_url=$(gh pr create --repo "$GITHUB_REPOSITORY" --base main --head "$branch" --title "[Agentztein] ${title}" --body-file "$body_file")
+          echo "branch=${branch}" >> "$GITHUB_OUTPUT"
+          echo "commit=${sha}" >> "$GITHUB_OUTPUT"
+          echo "pr_url=${pr_url}" >> "$GITHUB_OUTPUT"
+          echo "Created isolated PR: ${pr_url}"
+
+      - name: Send the result to the app (awaits human approval; never auto-activates)
         env:
           EVOLVE_CI_SECRET: ${{ secrets.EVOLVE_CI_SECRET }}
         run: |
+          extra=""
+          [ -n "${{ steps.pr.outputs.branch }}" ] && extra="$extra --branch ${{ steps.pr.outputs.branch }}"
+          [ -n "${{ steps.pr.outputs.commit }}" ] && extra="$extra --commit ${{ steps.pr.outputs.commit }}"
+          [ -n "${{ steps.pr.outputs.pr_url }}" ] && extra="$extra --pr-url ${{ steps.pr.outputs.pr_url }}"
+          # shellcheck disable=SC2086
           pnpm -s evolve:ci finish --candidate /tmp/workshop/agent-core --base "$RUN/base.json" --head "$RUN/head.json" \
             --practice "$RUN/practice.json" --changes /tmp/workshop/CHANGES.md --builder "$(cat "$RUN/builder.txt")" \
-            --usage "$RUN/practice.json,$RUN/base.json,$RUN/head.json,$RUN/forja.json"
+            --usage "$RUN/practice.json,$RUN/base.json,$RUN/head.json,$RUN/forja.json" $extra
 
       - name: Tell the app it failed
         if: failure()

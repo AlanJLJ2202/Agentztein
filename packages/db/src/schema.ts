@@ -318,6 +318,25 @@ export const researchNotes = app.table(
   ],
 );
 
+/** Configurable list of public tech & AI voices (RSS/Atom feeds) per user, overriding or extending the defaults. */
+export const radarVoices = app.table(
+  "radar_voices",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id").notNull(),
+    name: text("name").notNull(),
+    feedUrl: text("feed_url").notNull(),
+    homeUrl: text("home_url"),
+    role: text("role").notNull().default(""),
+    enabled: boolean("enabled").notNull().default(true),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    uniqueIndex("radar_voices_user_feed").on(t.userId, t.feedUrl),
+    index("radar_voices_user").on(t.userId),
+  ],
+);
+
 /** The harness: each user's spending limit. */
 export const userLimits = app.table("user_limits", {
   userId: uuid("user_id").primaryKey(),

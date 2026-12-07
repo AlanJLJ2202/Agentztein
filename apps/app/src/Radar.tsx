@@ -1,8 +1,8 @@
-// The research radar: what's new this week in its four sources (Hacker News, arXiv, Hugging Face Papers and GitHub),
-// and what Agentztein decided about it.
+// Phase 1 & 2 (OBSERVE & FILTER): reads Hacker News, GitHub Trending, arXiv, Hugging Face Papers and
+// the user's configurable list of curated AI & tech voices, and filters findings into incorporate / watch / skip.
 import { CAPABILITIES, EFFORTS, familyOf, fetchLiveFeed, SOURCE_IDS, SOURCES, type Story } from "@skillab/research";
 import { useEffect, useState } from "react";
-import { ApiError, type Api, type Budget, type Note, type SavedKey, type Verdict } from "./api.js";
+import { ApiError, type Api, type Budget, type Note, type SavedKey, type Verdict, type VoiceConfig } from "./api.js";
 import type { Tab } from "./App.js";
 import { T, useT, type Lang } from "./i18n.js";
 import { useMt } from "./translate.js";
@@ -32,6 +32,12 @@ export function Radar({ client, keys, onKeys, onNotes, go, lang }: Props) {
   const [down, setDown] = useState<string[]>([]);
   const [stale, setStale] = useState<string[]>([]);
   const [notes, setNotes] = useState<Note[] | null>(null);
+  const [voices, setVoices] = useState<VoiceConfig[]>([]);
+  const [voiceName, setVoiceName] = useState("");
+  const [voiceFeed, setVoiceFeed] = useState("");
+  const [voiceRole, setVoiceRole] = useState("");
+  const [voiceBusy, setVoiceBusy] = useState(false);
+  const [voiceErr, setVoiceErr] = useState("");
   const [filter, setFilter] = useState<Verdict | "all">("all");
   const [provider, setProvider] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -49,10 +55,10 @@ export function Radar({ client, keys, onKeys, onNotes, go, lang }: Props) {
 
   useEffect(() => {
     const ctl = new AbortController();
-    fetchLiveFeed({ limit: 14, signal: ctl.signal })
+    fetchLiveFeed({ limit: 16, signal: ctl.signal })
       .then((r) => { setStories(r.items); setDown(r.sources.filter((s) => !s.ok && !(s as { stale?: boolean }).stale).map((s) => s.id)); setStale(r.sources.filter((s) => (s as { stale?: boolean }).stale).map((s) => s.id)); })
       .catch(() => !ctl.signal.aborted && setLiveError(true));
-    client.notes().then((r) => { setNotes(r.notes); onNotes(r.notes.length); }).catch(() => setNotes([]));
+    client.notes().then((r) => { setNotes(r.notes); setVoices(r.voices ?? []); onNotes(r.notes.length); }).catch(() => setNotes([]));
     return () => ctl.abort();
   }, [client, onNotes]);
   useEffect(() => {
@@ -61,6 +67,50 @@ export function Radar({ client, keys, onKeys, onNotes, go, lang }: Props) {
   useEffect(() => {
     if (!provider && keys?.[0]) setProvider(keys[0].provider);
   }, [keys, provider]);
+
+  const toggleVoice = async (v: VoiceConfig) => {
+    setVoiceBusy(true);
+    setVoiceErr("");
+    try {
+      const r = await client.saveVoice({ name: v.name, feedUrl: v.feedUrl, homeUrl: v.homeUrl, role: v.role, enabled: !v.enabled });
+      setVoices(r.voices);
+    } catch (err) {
+      setVoiceErr((err as Error).message);
+    } finally {
+      setVoiceBusy(false);
+    }
+  };
+
+  const addVoice = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!voiceName.trim() || !voiceFeed.trim()) return;
+    setVoiceBusy(true);
+    setVoiceErr("");
+    try {
+      const r = await client.saveVoice({ name: voiceName.trim(), feedUrl: voiceFeed.trim(), role: voiceRole.trim(), enabled: true });
+      setVoices(r.voices);
+      setVoiceName("");
+      setVoiceFeed("");
+      setVoiceRole("");
+    } catch (err) {
+      setVoiceErr((err as Error).message);
+    } finally {
+      setVoiceBusy(false);
+    }
+  };
+
+  const removeVoice = async (id: string) => {
+    setVoiceBusy(true);
+    setVoiceErr("");
+    try {
+      const r = await client.deleteVoice(id);
+      setVoices(r.voices);
+    } catch (err) {
+      setVoiceErr((err as Error).message);
+    } finally {
+      setVoiceBusy(false);
+    }
+  };
 
   const run = async () => {
     setBusy(true);
@@ -207,6 +257,42 @@ export function Radar({ client, keys, onKeys, onNotes, go, lang }: Props) {
           {down.length > 0 && <p className="fine">{down.map((d) => SOURCES[d as keyof typeof SOURCES]?.name ?? d).join(", ")} {t(T.sourceDown)}.</p>}
           {stale.length > 0 && <p className="fine">{stale.map((d) => SOURCES[d as keyof typeof SOURCES]?.name ?? d).join(", ")} {t(T.sourceStale)}.</p>}
           <p className="fine">{t(T.liveNote)} {t(T.hnNote)}</p>
+
+          <div className="runbox" style={{ marginTop: 18 }}>
+            <h3 className="h3">{lang === "es" ? "Voces curadas de tech e IA" : "Curated AI & tech voices"}</h3>
+            <p className="fine">
+              {lang === "es"
+                ? "Feeds RSS/Atom públicos y verificables que Agentztein lee en la Fase 1 (Observa). Activa, desactiva o agrega voces."
+                : "Public, verifiable RSS/Atom feeds Agentztein reads in Phase 1 (Observe). Toggle defaults or add your own."}
+            </p>
+            <ul className="stories" style={{ marginTop: 8 }}>
+              {voices.map((v) => (
+                <li key={v.feedUrl} style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 8 }}>
+                  <div>
+                    <a href={v.homeUrl} target="_blank" rel="noreferrer"><b>{v.name}</b></a>
+                    {v.role && <p className="fine">{v.role}</p>}
+                  </div>
+                  <div className="row" style={{ gap: 6, flexShrink: 0 }}>
+                    <button type="button" className="btn small ghost" disabled={voiceBusy} onClick={() => void toggleVoice(v)}>
+                      {v.enabled ? (lang === "es" ? "Activa" : "On") : (lang === "es" ? "Pausada" : "Off")}
+                    </button>
+                    {!v.builtin && /^[0-9a-f-]{36}$/i.test(v.id) && (
+                      <button type="button" className="btn small ghost" disabled={voiceBusy} onClick={() => void removeVoice(v.id)}>×</button>
+                    )}
+                  </div>
+                </li>
+              ))}
+            </ul>
+            <form onSubmit={(e) => void addVoice(e)} style={{ marginTop: 10, display: "grid", gap: 6 }}>
+              <input value={voiceName} maxLength={80} placeholder={lang === "es" ? "Nombre de la voz (ej. Andrej Karpathy)" : "Voice name (e.g. Andrej Karpathy)"} onChange={(e) => setVoiceName(e.target.value)} />
+              <input value={voiceFeed} maxLength={400} placeholder="https://…/feed.xml (RSS / Atom)" onChange={(e) => setVoiceFeed(e.target.value)} />
+              <input value={voiceRole} maxLength={180} placeholder={lang === "es" ? "Por qué seguirla (opcional)" : "Why follow (optional)"} onChange={(e) => setVoiceRole(e.target.value)} />
+              <button type="submit" className="btn small" disabled={voiceBusy || !voiceName.trim() || !voiceFeed.trim()}>
+                {lang === "es" ? "Agregar voz pública" : "Add public voice"}
+              </button>
+              {voiceErr && <p className="error small">{voiceErr}</p>}
+            </form>
+          </div>
         </aside>
       </div>
     </section>

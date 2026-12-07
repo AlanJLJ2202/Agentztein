@@ -110,7 +110,12 @@ export function buildRunGraph(job: Job, bench: BenchScenario[], tr: (x: Text) =>
       spent += Number(e.cost ?? 0);
       tokens += Number(e.tokens ?? 0);
       const key = `m${seq++}`;
-      const what = e.tool === "director" ? E("decides", "decide") : e.tool === "planner" ? E("writes a skill", "escribe habilidad") : e.phase === "validate" ? E("exam with the candidate", "examen con candidata") : E("exam", "examen");
+      const what =
+        e.tool === "filter" ? E("filters sources", "filtra fuentes")
+          : e.tool === "director" ? E("decides 1 incorporation", "decide 1 incorporación")
+            : e.tool === "planner" ? E("builds skill isolated", "construye skill aislada")
+              : e.phase === "validate" || e.phase === "measure" ? E("regression thermometer", "termómetro de regresión")
+                : E("exam", "examen");
       nodes.push({
         key, kind: "model", color: COLORS.model, r: 12, x: 0, y: 0, z: 0, stage,
         label: tr(E(`Model · ${calls}`, `Modelo · ${calls}`)), sub: tr(what),
@@ -132,7 +137,13 @@ export function buildRunGraph(job: Job, bench: BenchScenario[], tr: (x: Text) =>
       spine = key;
       spineKeys.push(key);
       marks.push({ stage, spent });
-      if (e.tool === "director" && job.state.plan) {
+      if (e.tool === "director" && job.state.decision) {
+        const dec = job.state.decision;
+        addDetails(key, [
+          { label: `${dec.kind}: ${dec.title}`, info: { title: tr(E("Proposed incorporation", "Incorporación propuesta")), body: `${dec.expectedGain} — ${dec.source.title}` } },
+          { label: sc?.title ?? dec.scenario, info: { title: tr(E("Regression thermometer", "Termómetro de regresión")), body: dec.measurementPlan } },
+        ]);
+      } else if (e.tool === "director" && job.state.plan) {
         const plan = job.state.plan;
         addDetails(key, [
           { label: sc?.title ?? plan.scenario, info: { title: tr(E("It picked the exam", "Eligió el examen")), body: plan.why } },
@@ -143,11 +154,11 @@ export function buildRunGraph(job: Job, bench: BenchScenario[], tr: (x: Text) =>
       continue;
     }
     if (e.tool === "grader") {
-      const validate = e.phase === "validate";
-      const scores = validate ? job.state.after : job.state.before?.validation;
-      const t = addTool(e, tr(E(`Grade ${e.note ?? ""}`, `Calificación ${e.note ?? ""}`)), {
+      const validate = e.phase === "validate" || e.phase === "measure";
+      const scores = validate ? (job.state.after ?? job.state.before?.validation) : job.state.before?.validation;
+      const t = addTool(e, tr(E(`Check ${e.note ?? ""}`, `Medición ${e.note ?? ""}`)), {
         title: tr(toolOf("grader").name),
-        body: tr(validate ? E("Checked the answers with the new skill, without letting it see the truth.", "Revisó las respuestas con la habilidad nueva, sin dejarle ver la verdad.") : E("Checked its first answers: practice and validation.", "Revisó sus primeras respuestas: práctica y validación.")),
+        body: tr(validate ? E("Measured before/after on hidden validation answers so nothing regresses.", "Midió antes/después con respuestas ocultas de validación para asegurar cero regresiones.") : E("Checked baseline validation answers.", "Revisó sus respuestas base de validación.")),
         rows: [[tr(E("Right", "Correctas")), e.note ?? "—"]],
       });
       addDetails(t, Object.entries(scores ?? {}).map(([c, s]) => ({ label: `${ctx(c)} ${pctOf(s)}`, info: { title: ctx(c), body: tr(E("Validation score in this situation.", "Calificación de validación en esta situación.")), rows: [[tr(E("Right", "Correctas")), pctOf(s)]] } })));
@@ -162,7 +173,11 @@ export function buildRunGraph(job: Job, bench: BenchScenario[], tr: (x: Text) =>
       continue;
     }
     if (e.tool === "radar") {
-      addTool(e, tr(E(`Radar · ${e.note ?? ""} ideas`, `Radar · ${e.note ?? ""} ideas`)), { title: tr(tool.name), body: tr(E("Read the ideas you approved in the radar before writing.", "Leyó las ideas que aprobaste en el radar antes de escribir.")) });
+      addTool(e, tr(E(`1. Observe · ${e.note ?? ""}`, `1. Observa · ${e.note ?? ""}`)), { title: tr(tool.name), body: tr(tool.does) });
+      continue;
+    }
+    if (e.tool === "code") {
+      addTool(e, tr(E("4. Code branch/PR", "4. Rama/PR de código")), { title: tr(tool.name), body: tr(say(e, job)) }, e.note === "needs-setup" ? { bad: true } : {});
       continue;
     }
     if (e.tool === "library") {
@@ -174,15 +189,15 @@ export function buildRunGraph(job: Job, bench: BenchScenario[], tr: (x: Text) =>
     if (e.tool === "harness") {
       const budget = e.note === "run-budget";
       if (budget) continue; // the end node already says the cap stopped it
-      const ok = e.note === "improves";
-      addTool(e, budget ? tr(E("Cap reached", "Tope alcanzado")) : ok ? tr(E("Harness: passes", "Arnés: pasa")) : tr(E("Harness: out", "Arnés: fuera")), {
+      const ok = e.note === "improves" || e.note === "no-regression";
+      addTool(e, budget ? tr(E("Cap reached", "Tope alcanzado")) : ok ? tr(E("Thermometer: passes", "Termómetro: pasa")) : tr(E("Harness: rejected", "Arnés: fuera")), {
         title: tr(tool.name), body: tr(say(e, job)),
-        rows: job.state.verdict && !budget ? [[tr(E("Needed", "Necesitaba")), `+${job.state.verdict.needed}`], ...Object.entries(job.state.verdict.deltas).map(([c, d]) => [ctx(c), `${d > 0 ? "+" : ""}${d}`] as [string, string])] : undefined,
+        rows: job.state.verdict && !budget ? Object.entries(job.state.verdict.deltas).map(([c, d]) => [ctx(c), `${d > 0 ? "+" : ""}${d}`] as [string, string]) : undefined,
       }, budget ? { blocked: true } : ok ? {} : { bad: true });
       continue;
     }
     if (e.tool === "human" && e.note === "waiting") {
-      addTool(e, tr(E("Your turn", "Te toca")), { title: tr(toolOf("human").name), body: tr(E("The harness passed it; now you approve or reject it.", "El arnés la aprobó; ahora tú la apruebas o rechazas.")) });
+      addTool(e, tr(E("6. Your turn", "6. Te toca")), { title: tr(toolOf("human").name), body: tr(E("Passed the regression check; waiting for your approval.", "Pasó el termómetro de regresión; espera tu aprobación.")) });
       continue;
     }
   }
@@ -196,16 +211,18 @@ export function buildRunGraph(job: Job, bench: BenchScenario[], tr: (x: Text) =>
     : job.state.error
       ? { label: tr(E("Got stuck", "Se atoró")), color: COLORS.bad, bad: true, info: { title: tr(E("It got stuck", "Se atoró")), body: job.state.error } }
       : job.phase === "awaiting"
-        ? { label: tr(E("Waiting for you", "Te espera")), color: COLORS.wait, info: { title: tr(E("Waiting for your decision", "Esperando tu decisión")), body: tr(E("Approve or reject the skill in the Agent tab.", "Aprueba o rechaza la habilidad en la pestaña Agente.")) } }
+        ? { label: tr(E("6. Waiting for you", "6. Te espera")), color: COLORS.wait, info: { title: tr(E("Waiting for your decision", "Esperando tu decisión")), body: tr(E("Nothing activates or merges without your approval.", "Nada se activa ni fusiona sin tu aprobación.")) } }
         : o === "approved"
-          ? { label: tr(E("Approved", "Aprobada")), color: COLORS.end, info: { title: tr(E("Approved", "Aprobada")), body: tr(E("The agent now uses this skill.", "El agente ya usa esta habilidad.")) } }
-          : o === "nothing-to-learn"
-            ? { label: tr(E("Nothing to learn", "Nada que aprender")), color: COLORS.end, info: { title: tr(E("Perfect score", "Calificación perfecta")), body: tr(E("No mistakes to study, so nothing changed.", "No hubo errores que estudiar, así que nada cambió.")) } }
-            : o === "run-budget"
-              ? { label: tr(E("Stopped · cap", "Detenido · tope")), color: COLORS.bad, blocked: true, info: { title: tr(E("The code stopped the agent", "El código detuvo al agente")), body: tr(E("The next step could have gone over this cycle's cap, so it stopped cleanly. Nothing changed.", "El siguiente paso podía pasarse del tope del ciclo, así que se detuvo limpio. No cambió nada.")) } }
-              : o === "rejected"
-                ? { label: tr(E("You rejected it", "La rechazaste")), color: "#94a3b8", info: { title: tr(E("Rejected by you", "La rechazaste")), body: tr(E("Nothing changed.", "No cambió nada.")) } }
-                : { label: o === "planner-failed" ? tr(E("Unusable skill", "Habilidad inservible")) : tr(E("Thrown out", "Descartada")), color: COLORS.bad, bad: true, info: { title: tr(E("Nothing changed", "No cambió nada")), body: job.state.detail ?? tr(E("The harness threw the candidate out.", "El arnés descartó la candidata.")) } };
+          ? { label: tr(E("Approved", "Aprobada")), color: COLORS.end, info: { title: tr(E("Approved", "Aprobada")), body: tr(E("Activated by you.", "Activada por ti.")) } }
+          : o === "nothing-to-incorporate"
+            ? { label: tr(E("Nothing to incorporate", "Nada por incorporar")), color: COLORS.end, info: { title: tr(E("Filtered cleanly", "Filtrado limpio")), body: tr(E("No findings merited incorporation this cycle.", "Ningún hallazgo ameritó incorporarse en este ciclo.")) } }
+            : o === "nothing-to-learn"
+              ? { label: tr(E("Nothing to change", "Nada que cambiar")), color: COLORS.end, info: { title: tr(E("No changes", "Sin cambios")), body: tr(E("Nothing changed.", "No cambió nada.")) } }
+              : o === "run-budget"
+                ? { label: tr(E("Stopped · cap", "Detenido · tope")), color: COLORS.bad, blocked: true, info: { title: tr(E("The code stopped the agent", "El código detuvo al agente")), body: tr(E("The next step could have gone over this cycle's cap, so it stopped cleanly. Nothing changed.", "El siguiente paso podía pasarse del tope del ciclo, así que se detuvo limpio. No cambió nada.")) } }
+                : o === "rejected"
+                  ? { label: tr(E("You rejected it", "La rechazaste")), color: "#94a3b8", info: { title: tr(E("Rejected by you", "La rechazaste")), body: tr(E("Nothing changed.", "No cambió nada.")) } }
+                  : { label: o === "no-sources" ? tr(E("No sources", "Sin fuentes")) : o === "code-needs-setup" ? tr(E("CI setup needed", "Falta CI")) : o === "planner-failed" ? tr(E("Unusable skill", "Habilidad inservible")) : tr(E("Thrown out", "Descartada")), color: COLORS.bad, bad: true, info: { title: tr(E("Nothing changed", "No cambió nada")), body: job.state.detail ?? tr(E("The harness threw the candidate out.", "El arnés descartó la candidata.")) } };
   nodes.push({ key: "end", kind: "end", r: 15, x: 0, y: 0, z: 0, stage, ...end });
   edges.push({ a: spine, b: "end", kind: "flow", stage });
   for (const p of pending) edges.push({ a: p, b: "end", kind: "return", stage });

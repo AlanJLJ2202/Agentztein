@@ -186,21 +186,56 @@ describe.skipIf(!hasDatabase)("/api/evolve and /api/evolve-ci (Postgres)", () =>
     expect(rows[0].token_hash).not.toContain(token);
   });
 
-  it("a version that improves becomes the user's active core, and their exams run it sandboxed", async () => {
+  it("a passing version waits as a candidate with branch/PR metadata and only activates after human approval", async () => {
     const run = (await state()).runs[0];
     const token = dispatches.at(-1)?.body.inputs.token ?? "";
     const base = bench({ manufactura: [50, 90], envios: [60, 90] });
     const head = bench({ manufactura: [58, 90], envios: [61, 90] }, "core@2");
-    const fin = await ciCall({ op: "finish", runId: run.id, token, files: improved, changes: "Dos pasadas\n\nHipótesis…", builder: "forja", base, head, usage: { input: 5000, output: 900, cost: 0.03, model: "muse-spark-1.3" } });
-    expect(fin.body).toMatchObject({ status: "passed", verdict: { pass: true, gain: 9 }, core: { version: 1 } });
-    const s = await state();
+    const fin = await ciCall({
+      op: "finish",
+      runId: run.id,
+      token,
+      files: improved,
+      changes: "Dos pasadas\n\nHipótesis…",
+      builder: "forja",
+      base,
+      head,
+      branch: "evolve/run-1",
+      commitSha: "abc123def",
+      prUrl: "https://github.com/AlanJLJ2202/Agentztein/pull/42",
+      usage: { input: 5000, output: 900, cost: 0.03, model: "muse-spark-1.3" },
+    });
+    expect(fin.body).toMatchObject({ status: "passed", approval: "pending", verdict: { pass: true, gain: 9 }, core: { version: 1, status: "candidate" } });
+
+    // Before human approval: core is candidate, NOT active, and exams still run the platform core
+    let s = await state();
+    expect(s.active).toBeNull();
+    expect(s.runs[0]).toMatchObject({
+      status: "passed",
+      approval: "pending",
+      branch: "evolve/run-1",
+      commitSha: "abc123def",
+      prUrl: "https://github.com/AlanJLJ2202/Agentztein/pull/42",
+      costUsd: 0.03,
+      verdict: { pass: true },
+    });
+    expect(s.cores[0]).toMatchObject({ version: 1, status: "candidate", builder: "forja", changes: expect.stringContaining("Dos pasadas") });
+    const beforeExam = await agent.POST(req("POST", { op: "exam", scenario: "codigo" }, "/api/agent"));
+    expect(beforeExam.status).toBe(200);
+    expect((await beforeExam.json()).core).toContain("core@1");
+
+    // Human explicitly approves the candidate core
+    const approved = await post({ op: "decide", coreId: s.cores[0].id, decision: "approved" });
+    expect(approved.status).toBe(200);
+    s = approved.body;
     expect(s.active).toMatchObject({ version: 1, coreVersion: "core@2", strategy: expect.stringContaining("Dos pasadas") });
-    expect(s.runs[0]).toMatchObject({ status: "passed", costUsd: 0.03, verdict: { pass: true } });
-    expect(s.cores[0]).toMatchObject({ version: 1, status: "active", builder: "forja", changes: expect.stringContaining("Dos pasadas") });
+    expect(s.cores[0]).toMatchObject({ version: 1, status: "active" });
+    expect(s.runs[0]).toMatchObject({ status: "passed", approval: "approved" });
+
     const code = await (await evolve.GET(req("GET", undefined, `/api/evolve?core=${s.cores[0].id}`))).json();
     expect(code.files["src/index.js"]).toContain("core@2");
 
-    // the user's exam now runs their own core, in the sandbox
+    // Now the user's exam runs their approved core, in the sandbox
     const exam = await agent.POST(req("POST", { op: "exam", scenario: "codigo" }, "/api/agent"));
     expect(exam.status).toBe(200);
     expect((await exam.json()).core).toBe("v1 · core@2");
@@ -269,6 +304,6 @@ describe.skipIf(!hasDatabase)("/api/evolve and /api/evolve-ci (Postgres)", () =>
     await db.connect();
     const { rows } = await db.query("SELECT kind, count(*)::int AS n FROM app.harness_runs WHERE user_id = $1 GROUP BY kind ORDER BY kind", [USER.id]);
     await db.end();
-    expect(rows).toEqual(expect.arrayContaining([{ kind: "evolve-ci", n: 3 }, { kind: "evolve", n: 1 }, { kind: "exam", n: 1 }]));
+    expect(rows).toEqual(expect.arrayContaining([{ kind: "evolve-ci", n: 3 }, { kind: "evolve", n: 1 }, { kind: "exam", n: 2 }]));
   });
 });
