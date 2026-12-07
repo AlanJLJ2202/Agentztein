@@ -100,8 +100,11 @@ async function main() {
       head,
       practice: practice ? { correct: practice.correct, total: practice.total, version: practice.core?.version } : null,
       usage,
+      ...(a.branch ? { branch: a.branch } : {}),
+      ...(a.commit ? { commitSha: a.commit } : {}),
+      ...(a["pr-url"] ? { prUrl: a["pr-url"] } : {}),
     });
-    console.log(`the app says: ${String(r.status)} ${JSON.stringify(r.verdict)}`);
+    console.log(`the app says: ${String(r.status)} (approval: ${String(r.approval ?? "pending")}) ${JSON.stringify(r.verdict)}`);
     return;
   }
   throw new Error("usage: ci.ts start|stage|fail|finish …");

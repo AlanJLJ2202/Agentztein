@@ -1,16 +1,18 @@
-// /api/radar: the research radar.
-//   GET   the user's past triage notes
-//   PATCH { id, decision } the person's call on an idea ("approved" or "rejected"): nothing goes to the lab without it
-//   GET   ?live=1  what is new this week in every source, no model involved (public, cached a few minutes)
-//   POST  { provider?, lang?, effort? } read what's new in AI this week (Hacker News and
-//         GitHub, nothing else) and let the user's own model decide, with a trade-off, which items deserve an experiment in the lab.
-import { costOf, EFFORTS, familyOf, fetchResearch, parseTriage, triagePrompt, TRIAGE_SYSTEM } from "@skillab/research";
+// /api/radar: Phase 1 (OBSERVE) and Phase 2 (FILTER) of Agentztein.
+//   GET                the user's past filtered notes + their configured AI & tech voices
+//   GET   ?live=1      what is new across all 5 sources (HN, GitHub Trending, arXiv, HF Papers, curated voices), no model
+//   POST  { provider?, lang?, effort? } observe all 5 sources and filter into incorporate/watch/skip with cited source
+//   PATCH { id, decision }              human approval/rejection on an idea ("approved" or "rejected")
+//   PUT   { name, feedUrl, homeUrl?, role?, enabled? }  add or toggle a curated voice (public https:// RSS/Atom only)
+//   DELETE ?voice=<uuid>                remove a custom voice
+import { classificationOf, costOf, EFFORTS, familyOf, fetchResearch, hasVerifiableSource, parseTriage, triagePrompt, TRIAGE_SYSTEM } from "@skillab/research";
 import { budgetOf, MAX_OUTPUT_TOKENS } from "./_lib/harness.js";
 import { requireUser } from "./_lib/auth.js";
 import { open } from "./_lib/crypto.js";
 import { db } from "./_lib/db.js";
 import { HttpError, handle, json, readJson } from "./_lib/http.js";
 import { complete, isProvider } from "./_lib/providers.js";
+import { loadVoices, removeVoice, upsertVoice } from "./_lib/voices.js";
 /** A GitHub token, if the server has one, so the repository search isn't cut by the anonymous rate limit. */
 const githubToken = () => process.env.GITHUB_TOKEN || process.env.AGENT_GH_TOKEN || undefined;
 
@@ -27,6 +29,7 @@ const note = (r) => ({
   postedAt: r.posted_at,
   capability: r.capability,
   verdict: r.verdict,
+  classification: classificationOf(r.verdict),
   gain: r.gain,
   cost: r.cost,
   why: r.why,
@@ -38,7 +41,8 @@ const note = (r) => ({
 });
 
 export const GET = handle(async (request) => {
-  if (new URL(request.url).searchParams.get("live")) {
+  const url = new URL(request.url);
+  if (url.searchParams.get("live")) {
     const { items, sources } = await fetchResearch({ signal: AbortSignal.timeout(9_000), githubToken: githubToken() });
     if (!items.length) throw new HttpError(502, "None of the sources answered; try again in a moment");
     return new Response(JSON.stringify({ items, sources }), {
@@ -46,11 +50,15 @@ export const GET = handle(async (request) => {
     });
   }
   const user = await requireUser(request);
-  const { rows } = await db().query(
-    "SELECT * FROM app.research_notes WHERE user_id = $1 ORDER BY created_at DESC, points DESC NULLS LAST LIMIT 120",
-    [user.id],
-  );
-  return json({ notes: rows.map(note) });
+  const pool = db();
+  const [{ rows }, voices] = await Promise.all([
+    pool.query(
+      "SELECT * FROM app.research_notes WHERE user_id = $1 ORDER BY created_at DESC, points DESC NULLS LAST LIMIT 120",
+      [user.id],
+    ),
+    loadVoices(pool, user.id),
+  ]);
+  return json({ notes: rows.map(note), voices });
 });
 
 export const POST = handle(async (request) => {
@@ -74,8 +82,11 @@ export const POST = handle(async (request) => {
   const wait = last[0]?.at ? COOLDOWN_S - (Date.now() - new Date(last[0].at).getTime()) / 1000 : 0;
   if (wait > 0) throw new HttpError(429, `Give it ${Math.ceil(wait)} s before the next round`);
 
-  const { items: stories, sources } = await fetchResearch({ signal: AbortSignal.timeout(10_000), githubToken: githubToken() });
-  if (!stories.length) throw new HttpError(502, "Neither Hacker News nor GitHub answered; try again in a moment");
+  const voices = await loadVoices(pool, user.id);
+  const { items: rawStories, sources } = await fetchResearch({ signal: AbortSignal.timeout(10_000), githubToken: githubToken(), voices });
+  // Hard rule: nothing enters without a verifiable source URL
+  const stories = rawStories.filter(hasVerifiableSource);
+  if (!stories.length) throw new HttpError(502, "None of the radar sources answered; try again in a moment");
 
   const key = open(row.secret, { userId: user.id, provider: row.provider });
   // effort only for models that take it (Muse Spark); Muse Wonder always reasons at full depth
@@ -102,14 +113,13 @@ export const POST = handle(async (request) => {
     );
     return text;
   };
-  const ids = stories.map((s) => s.id);
   let assessments;
   try {
-    assessments = parseTriage(await ask("", 55_000), ids);
+    assessments = parseTriage(await ask("", 55_000), stories);
   } catch (first) {
     if (budget.spent + spentNow + worst > budget.monthly) throw new HttpError(502, first instanceof Error ? first.message : "Unreadable answer");
     try {
-      assessments = parseTriage(await ask("\n\nReply ONLY with the JSON object described above: no prose, no code fences.", 45_000), ids);
+      assessments = parseTriage(await ask("\n\nReply ONLY with the JSON object described above: no prose, no code fences.", 45_000), stories);
     } catch (err) {
       throw new HttpError(502, err instanceof Error ? err.message : "Unreadable answer");
     }
@@ -121,16 +131,18 @@ export const POST = handle(async (request) => {
     await client.query("BEGIN");
     for (const a of assessments) {
       const s = byId.get(a.id);
-      if (!s) continue;
+      if (!s || !hasVerifiableSource(s)) continue;
+      const citedUrl = s.url ?? s.discussionUrl ?? s.hnUrl;
       const { rows } = await client.query(
         `INSERT INTO app.research_notes (user_id, source, external_id, title, url, discussion_url, points, posted_at,
            capability, verdict, gain, cost, why, provider, model)
          VALUES ($1, $15, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
-         ON CONFLICT (user_id, source, external_id) DO UPDATE SET title = EXCLUDED.title, points = EXCLUDED.points,
+         ON CONFLICT (user_id, source, external_id) DO UPDATE SET title = EXCLUDED.title, url = EXCLUDED.url,
+           discussion_url = EXCLUDED.discussion_url, points = EXCLUDED.points,
            capability = EXCLUDED.capability, verdict = EXCLUDED.verdict, gain = EXCLUDED.gain, cost = EXCLUDED.cost,
            why = EXCLUDED.why, provider = EXCLUDED.provider, model = EXCLUDED.model, created_at = now()
          RETURNING *`,
-        [user.id, s.id, s.title, s.url, s.discussionUrl ?? s.hnUrl, s.points, s.postedAt, a.capability, a.verdict, a.gain, a.cost, a.why, row.provider, row.model, s.source ?? "hackernews"],
+        [user.id, s.id, s.title, citedUrl, s.discussionUrl ?? s.hnUrl, s.points, s.postedAt, a.capability, a.verdict, a.gain, a.cost, a.why, row.provider, row.model, s.source ?? "hackernews"],
       );
       saved.push(note(rows[0]));
     }
@@ -157,4 +169,18 @@ export const PATCH = handle(async (request) => {
   );
   if (!rows[0]) throw new HttpError(404, "That idea isn't in your notes");
   return json({ note: note(rows[0]) });
+});
+
+export const PUT = handle(async (request) => {
+  const user = await requireUser(request);
+  const body = await readJson(request);
+  const voices = await upsertVoice(db(), user.id, body);
+  return json({ voices });
+});
+
+export const DELETE = handle(async (request) => {
+  const user = await requireUser(request);
+  const id = new URL(request.url).searchParams.get("voice") ?? "";
+  const voices = await removeVoice(db(), user.id, id);
+  return json({ voices });
 });

@@ -135,6 +135,19 @@ export function mtJob(job: Job, mt: MtFn): Job {
     ...job,
     state: {
       ...s,
+      filtered: s.filtered && {
+        ...s.filtered,
+        incorporate: s.filtered.incorporate.map((f) => ({ ...f, why: mt(f.why), gain: mt(f.gain), cost: mt(f.cost) })),
+        watch: s.filtered.watch.map((f) => ({ ...f, why: mt(f.why), gain: mt(f.gain), cost: mt(f.cost) })),
+        skip: s.filtered.skip.map((f) => ({ ...f, why: mt(f.why), gain: mt(f.gain), cost: mt(f.cost) })),
+      },
+      decision: s.decision && {
+        ...s.decision,
+        title: mt(s.decision.title),
+        expectedGain: mt(s.decision.expectedGain),
+        measurementPlan: mt(s.decision.measurementPlan),
+        why: mt(s.decision.why),
+      },
       plan: s.plan && {
         ...s.plan,
         why: mt(s.plan.why),

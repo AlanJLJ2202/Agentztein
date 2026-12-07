@@ -25,9 +25,19 @@ export type ProviderInfo = { id: string; label: string; keysUrl: string };
 export type VoiceKey = { hint: string; voice: string | null; voices: { id: string; name: string }[]; verifiedAt: string | null };
 export type SavedKey = { provider: string; hint: string; model: string | null; models: string[]; verifiedAt: string | null; updatedAt: string };
 export type Verdict = "experiment" | "watch" | "skip";
+export type Classification = "incorporate" | "watch" | "skip";
+export type VoiceConfig = {
+  id: string;
+  name: string;
+  feedUrl: string;
+  homeUrl: string;
+  role: string;
+  enabled: boolean;
+  builtin?: boolean;
+};
 export type Note = {
   id: string;
-  /** where it came from: hackernews, arxiv, huggingface or github */
+  /** where it came from: hackernews, arxiv, huggingface, github or voices */
   source: string;
   title: string;
   url: string | null;
@@ -36,6 +46,7 @@ export type Note = {
   postedAt: string | null;
   capability: string | null;
   verdict: Verdict;
+  classification?: Classification;
   gain: string;
   cost: string;
   why: string;
@@ -63,7 +74,17 @@ export type BenchScenario = {
   sizes: Record<string, number>;
 };
 export type SkillStatus = "candidate" | "active" | "rejected" | "retired";
-export type HarnessVerdict = { pass: boolean; reason: "improves" | "no-gain" | "regression"; target: string; deltas: Record<string, number>; needed: number; before: Scores; after: Scores };
+export type HarnessVerdict = {
+  pass: boolean;
+  reason: "improves" | "no-regression" | "no-gain" | "regression";
+  target: string;
+  deltas: Record<string, number>;
+  needed: number;
+  totalDelta?: number;
+  measurementCost?: number;
+  before: Scores;
+  after: Scores;
+};
 export type Skill = {
   id: string;
   scenario: string;
@@ -80,7 +101,19 @@ export type Skill = {
   createdAt: string;
   decidedAt: string | null;
 };
-export type Phase = "dream" | "plan" | "baseline" | "propose" | "validate" | "awaiting" | "done";
+export type Phase =
+  | "dream"
+  | "observe"
+  | "filter"
+  | "decide"
+  | "build"
+  | "measure"
+  | "plan"
+  | "baseline"
+  | "propose"
+  | "validate"
+  | "awaiting"
+  | "done";
 /** One thing the agent did in a cycle: which tool or model, what it cost, how long it took. */
 export type TraceEntry = { at: string; phase?: string; tool: string; model?: string; cost?: number; ms?: number; tokens?: number; note?: string; idea?: string | null; /** the lessons it recalled (memory steps) */ ids?: string[] };
 /** What the director (Muse Wonder) decided when the person let the agent choose. */
@@ -95,6 +128,35 @@ export type Plan = {
   estimate: number | null;
   fixes: string[];
 };
+export type CitedSource = { id: string; source: string; title: string; url: string; author?: string };
+export type DecisionProposal = {
+  kind: "skill" | "code";
+  sourceId: string;
+  source: CitedSource;
+  title: string;
+  scenario: string;
+  context: string;
+  family: string;
+  executor: string;
+  effort: string | null;
+  expectedGain: string;
+  measurementPlan: string;
+  why: string;
+  fixes: string[];
+};
+export type FilteredFinding = {
+  id: string;
+  source: string;
+  author?: string;
+  title: string;
+  url: string;
+  capability: string | null;
+  verdict: Verdict;
+  classification: Classification;
+  gain: string;
+  cost: string;
+  why: string;
+};
 export type Mistake = { context: string; fields: Record<string, unknown>; truth: string; given: string | null };
 export type Job = {
   id: string;
@@ -107,10 +169,37 @@ export type Job = {
   state: {
     guidance?: string;
     cost?: number;
+    measurementCost?: number;
     error?: string | null;
-    outcome?: "nothing-to-learn" | "planner-failed" | "harness-rejected" | "approved" | "rejected" | "run-budget";
+    outcome?:
+      | "nothing-to-incorporate"
+      | "no-sources"
+      | "code-needs-setup"
+      | "code-dispatch-failed"
+      | "nothing-to-learn"
+      | "planner-failed"
+      | "harness-rejected"
+      | "approved"
+      | "rejected"
+      | "run-budget";
     maxCost?: number;
     auto?: boolean;
+    observed?: { at: string; count: number; sources: { id: string; ok: boolean; count: number; stale?: boolean }[]; items: CitedSource[] };
+    filtered?: { total: number; incorporate: FilteredFinding[]; watch: FilteredFinding[]; skip: FilteredFinding[] };
+    decision?: DecisionProposal;
+    codeRun?: {
+      id?: string;
+      status: string;
+      approval?: string | null;
+      coreId?: string | null;
+      version?: number | null;
+      branch?: string | null;
+      commitSha?: string | null;
+      prUrl?: string | null;
+      missing?: string[];
+      error?: string;
+      proposal?: Record<string, unknown>;
+    };
     plan?: Plan;
     /** The dream it had at the start of this cycle, if it was due. */
     dream?: { id: string; jobs: number; summary: string; stats: DreamStats };
@@ -119,7 +208,7 @@ export type Job = {
     before?: { practice: Scores; validation: Scores; answered: number; total: number };
     after?: Scores;
     verdict?: HarnessVerdict;
-    candidate?: Skill & { parentInstructions: string | null };
+    candidate?: Skill & { parentInstructions: string | null; source?: CitedSource };
     skillsUsed?: { context: string; version: number }[];
     mistakes: Mistake[];
   };
@@ -158,7 +247,18 @@ export type AgentState = {
 export type Exam = { scenario: string; bare: boolean; scores: Scores; answered: number; total: number; cost: number; model: string };
 
 export type ExamTotal = { correct: number; total: number };
-export type CoreVerdict = { pass: boolean; reason: "improves" | "no-gain" | "regression" | "broken" | "rules"; gain: number; needed: number; base?: ExamTotal; head?: ExamTotal; problems?: string[] };
+export type CoreVerdict = {
+  pass: boolean;
+  reason: "improves" | "no-regression" | "no-gain" | "regression" | "broken" | "rules";
+  gain: number;
+  needed: number;
+  base?: ExamTotal;
+  head?: ExamTotal;
+  branch?: string | null;
+  commitSha?: string | null;
+  prUrl?: string | null;
+  problems?: string[];
+};
 export type CoreVersion = {
   id: string;
   version: number;
@@ -177,7 +277,7 @@ export type EvolveRun = {
   id: string;
   status: "queued" | "building" | "passed" | "rejected" | "failed";
   builder: "muse-code" | "forja";
-  proposal: { title: string; hypothesis?: string; plan?: string; source?: string; by?: string };
+  proposal: { title: string; hypothesis?: string; plan?: string; source?: string; sourceUrl?: string; by?: string };
   costUsd: number;
   maxUsd: number;
   stage: string | null;
@@ -185,6 +285,10 @@ export type EvolveRun = {
   base: ExamTotal | null;
   head: ExamTotal | null;
   error: string | null;
+  approval?: "pending" | "approved" | "rejected" | null;
+  branch?: string | null;
+  commitSha?: string | null;
+  prUrl?: string | null;
   ciUrl: string | null;
   createdAt: string;
   updatedAt: string;
@@ -276,7 +380,10 @@ export function api(supabase: SupabaseClient) {
     setModel: (provider: string, model: string) =>
       call<{ key: SavedKey }>("/api/keys", { method: "PATCH", body: JSON.stringify({ provider, model }) }),
     removeKey: (provider: string) => call<{ ok: true }>(`/api/keys?provider=${encodeURIComponent(provider)}`, { method: "DELETE" }),
-    notes: () => call<{ notes: Note[] }>("/api/radar"),
+    notes: () => call<{ notes: Note[]; voices?: VoiceConfig[] }>("/api/radar"),
+    saveVoice: (voice: { name: string; feedUrl: string; homeUrl?: string; role?: string; enabled?: boolean }) =>
+      call<{ voices: VoiceConfig[] }>("/api/radar", { method: "PUT", body: JSON.stringify(voice) }),
+    deleteVoice: (id: string) => call<{ voices: VoiceConfig[] }>(`/api/radar?voice=${encodeURIComponent(id)}`, { method: "DELETE" }),
     triage: (provider: string | null, lang: string, effort: string | null) =>
       call<{ notes: Note[]; read: number; provider?: string; model?: string; effort?: string | null; cost?: number; budget?: Budget }>("/api/radar", {
         method: "POST",

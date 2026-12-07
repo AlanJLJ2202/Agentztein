@@ -52,8 +52,8 @@ export type Verdict = CoreVerdict;
 
 // ── what happens to the PR ──────────────────────────────────────────────────────────────────────
 
-/** merge: the gate merges it · human: a person decides · reject: the check fails · skip: nothing of the core changed */
-export type Decision = "merge" | "human" | "reject" | "skip";
+/** human: passes checks and waits for a person to approve & merge · reject: check fails · skip: core untouched */
+export type Decision = "human" | "reject" | "skip";
 
 export function decide(o: { files: string[]; problems: string[]; verdict: Verdict | null; agentPr: boolean }): { decision: Decision; reasons: string[] } {
   const { core, other } = classify(o.files);
@@ -66,9 +66,12 @@ export function decide(o: { files: string[]; problems: string[]; verdict: Verdic
   }
   if (other.length) reasons.push(`It also touches ${other.length} file(s) outside packages/agent-core: a person has to review it.`);
   if (!o.agentPr) reasons.push("It was not opened by the evolve workflow: its author merges it.");
-  if (o.verdict.reason === "no-gain") reasons.push(`It does not improve enough (+${o.verdict.gain}; needs +${o.verdict.needed}).`);
+  if (o.verdict.reason === "no-gain") reasons.push(`Score held steady (+${o.verdict.gain}; regression check passed): a person decides.`);
   if (reasons.length) return { decision: "human", reasons };
-  return { decision: "merge", reasons: [`It improves (+${o.verdict.gain}, needed +${o.verdict.needed}), breaks nothing and only touches the core.`] };
+  return {
+    decision: "human",
+    reasons: [`Passes rules and regression checks (+${o.verdict.gain}) touching only packages/agent-core. Awaiting human approval to merge (never auto-merged).`],
+  };
 }
 
 const pct = (c: number, t: number) => (t ? `${((100 * c) / t).toFixed(1)}%` : "—");
@@ -76,8 +79,7 @@ const pct = (c: number, t: number) => (t ? `${((100 * c) / t).toFixed(1)}%` : "�
 /** The PR comment. The marker lets the workflow update the same comment on every push. */
 export function report(o: { decision: Decision; reasons: string[]; base: BenchResult | null; head: BenchResult | null; verdict: Verdict | null }): string {
   const title: Record<Decision, string> = {
-    merge: "✅ Agent gate: passes, merging",
-    human: "🟡 Agent gate: a person decides",
+    human: "🟡 Agent gate: passes checks — awaiting human approval",
     reject: "⛔ Agent gate: rejected",
     skip: "⚪ Agent gate: nothing to judge",
   };

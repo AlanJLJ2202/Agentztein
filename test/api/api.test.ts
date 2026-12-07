@@ -117,15 +117,21 @@ describe.skipIf(!hasDatabase)("endpoints (Postgres)", () => {
           { objectID: "502", title: "New LLM tops a leaderboard", points: 150, num_comments: 90, url: "https://ex.com/l", created_at: "2026-11-01T00:00:00Z" },
         ] });
       }
+      if (url.startsWith("https://export.arxiv.org/")) return new Response("<feed></feed>");
+      if (url.startsWith("https://huggingface.co/api/daily_papers")) return Response.json([]);
+      if (url.startsWith("https://api.github.com/search/repositories")) return Response.json({ items: [] });
+      if (url.startsWith("https://simonwillison.net/") || url.startsWith("https://lilianweng.github.io/") || url.startsWith("https://magazine.sebastianraschka.com/") || url.startsWith("https://hamel.dev/") || url.startsWith("https://eugeneyan.com/") || url.startsWith("https://huggingface.co/blog/") || url.startsWith("https://huyenchip.com/") || url.startsWith("https://example.org/")) {
+        return new Response("<feed></feed>");
+      }
       if (url === "https://api.meta.ai/v1/chat/completions") {
         if (garbleNext) {
           garbleNext = false;
           return Response.json({ choices: [{ message: { content: "Sure! Here are my thoughts on each story…" } }], usage: { prompt_tokens: 2000, completion_tokens: 100 } });
         }
         return Response.json({ choices: [{ message: { content: JSON.stringify({ items: [
-          { id: "501", capability: "terminal", verdict: "experiment", gain: "Fewer stuck builds", cost: "A day of runs", why: "Concrete and testable" },
+          { id: "501", capability: "terminal", verdict: "incorporate", gain: "Fewer stuck builds", cost: "A day of runs", why: "Concrete and testable" },
           { id: "502", capability: "none", verdict: "watch", gain: "Maybe a better brain", cost: "Unknown", why: "Self-reported score" },
-          { id: "999", capability: "code", verdict: "experiment", gain: "x", cost: "x", why: "not in the batch" },
+          { id: "999", capability: "code", verdict: "incorporate", gain: "x", cost: "x", why: "not in the batch" },
         ] }) } }], usage: { prompt_tokens: 2000, completion_tokens: 800 } });
       }
       return new Response("unexpected " + url, { status: 500 });
@@ -189,12 +195,29 @@ describe.skipIf(!hasDatabase)("endpoints (Postgres)", () => {
     expect((await keys.POST(req("/api/keys", "POST", { provider: "acme", key: "k".repeat(30) }))).status).toBe(400);
   });
 
-  it("reads Hacker News, triages with the user's key and remembers the notes", async () => {
+  it("configures curated AI/tech voices (add, toggle, remove) and rejects unsafe URLs", async () => {
+    const bad = await radar.PUT(req("/api/radar", "PUT", { name: "Bad", feedUrl: "http://127.0.0.1/feed" }));
+    expect(bad.status).toBe(400);
+    const added = await radar.PUT(req("/api/radar", "PUT", { name: "Custom AI Blog", feedUrl: "https://example.org/feed.xml", role: "AI research", enabled: true }));
+    expect(added.status).toBe(200);
+    const list = await added.json();
+    const custom = list.voices.find((v: { feedUrl: string }) => v.feedUrl === "https://example.org/feed.xml");
+    expect(custom).toMatchObject({ name: "Custom AI Blog", enabled: true });
+    const removed = await radar.DELETE(req(`/api/radar?voice=${custom.id}`, "DELETE"));
+    expect(removed.status).toBe(200);
+    const after = await removed.json();
+    expect(after.voices.some((v: { feedUrl: string }) => v.feedUrl === "https://example.org/feed.xml")).toBe(false);
+  });
+
+  it("reads radar sources, filters with the user's key and remembers notes with classification", async () => {
     const res = await radar.POST(req("/api/radar", "POST", { lang: "es", effort: "medium" }));
     expect(res.status).toBe(200);
     const out = await res.json();
     expect(out).toMatchObject({ read: 2, provider: "meta", model: "muse-spark-1.3" });
-    expect(out.notes.map((n: { id: string; verdict: string }) => [n.id, n.verdict])).toEqual([["501", "experiment"], ["502", "watch"]]);
+    expect(out.notes.map((n: { id: string; verdict: string; classification: string }) => [n.id, n.verdict, n.classification])).toEqual([
+      ["501", "experiment", "incorporate"],
+      ["502", "watch", "watch"],
+    ]);
     const chat = calls.find((c) => c.url.endsWith("/chat/completions"));
     expect(chat?.body).toMatchObject({ model: "muse-spark-1.3", reasoning_effort: "medium" });
     expect(JSON.stringify(chat?.body)).toContain("Spanish");
@@ -204,7 +227,8 @@ describe.skipIf(!hasDatabase)("endpoints (Postgres)", () => {
 
     const history = await (await radar.GET(req("/api/radar"))).json();
     expect(history.notes).toHaveLength(2);
-    expect(history.notes[0]).toMatchObject({ discussionUrl: "https://news.ycombinator.com/item?id=501", capability: "terminal", decision: null });
+    expect(history.voices.length).toBeGreaterThanOrEqual(7);
+    expect(history.notes[0]).toMatchObject({ discussionUrl: "https://news.ycombinator.com/item?id=501", capability: "terminal", classification: "incorporate", decision: null });
     // the harness logged the call with Meta's real token counts: 2000 × $1.25 + 800 × $4.25 per million
     expect(out.cost).toBeCloseTo(0.0059, 6);
     const spend = await (await limits.GET(req("/api/limits"))).json();

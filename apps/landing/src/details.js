@@ -187,10 +187,10 @@ function renderLive() {
   if (stamp && fetchedAt) stamp.textContent = `${L(W.updated)} ${fetchedAt.toLocaleTimeString(lang() === "es" ? "es-MX" : "en-US", { hour: "numeric", minute: "2-digit" })}`;
 }
 
-// The live feed lives in the "Researches" phase detail; it loads the first time that detail opens.
+// The live feed lives in Phase 1 ("Observes") detail; it loads the first time that detail opens.
 let requested = false;
 document.addEventListener("step:open", (e) => {
-  if (!live || e.detail !== 2 || requested) return;
+  if (!live || e.detail !== 0 || requested) return;
   requested = true;
   fetchLiveFeed({ limit: 6, signal: AbortSignal.timeout(9000) })
     .then((r) => { stories = r.items; fetchedAt = new Date(); })

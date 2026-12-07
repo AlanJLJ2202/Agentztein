@@ -1,17 +1,34 @@
 // /api/agent: the agent improving itself, for real, with the user's own Meta key.
-//   GET                                  the bench, the agent's skills, recent cycles, the key's Meta families, budget
-//   POST { op: "start", scenario, executor?, planner?, effort?, guidance?, maxCost?, auto?, lang? }   opens an improvement
-//                                        cycle; maxCost caps what this one cycle may spend (USD); with auto the
-//                                        director (Muse Wonder) first decides scenario, executor and effort itself
-//   POST { op: "step", jobId }           runs the cycle's next phase (one model call; the app calls it in a loop)
-//   POST { op: "decide", skillId, decision }   a person approves or rejects a candidate that passed the harness
+// Inverted 6-phase loop (radar & curated voices first, exams strictly as regression thermometer):
+//   1. observe   reads Hacker News, GitHub Trending, arXiv, Hugging Face and curated AI/tech voices (verifiable sources only)
+//   2. filter    classifies each finding into incorporate / watch / skip with 1-line reason + cited source
+//   3. decide    proposes ONE incorporation (skill or code), citing source, expected improvement and measurement plan
+//   4. build     builds isolated: candidate skill in app.agent_skills or isolated branch/PR via evolve.yml
+//   5. measure   runs minimum regression exam (before vs after + cost) to ensure nothing that worked was broken
+//   6. awaiting  mandatory human approval: nothing activates, merges or publishes without op: "decide"
+//
+//   GET                                  the regression bench, skills, recent cycles, Meta families, budget, memory
+//   POST { op: "start", scenario?, executor?, planner?, effort?, guidance?, maxCost?, auto?, lang? }
+//   POST { op: "step", jobId }           advances one phase (serverless-friendly)
+//   POST { op: "decide", skillId, decision }   human approves or rejects a candidate skill that passed regression
 //   POST { op: "retire", skillId }       takes an active skill out of use (rollback)
-//   POST { op: "exam", scenario, bare? } the sealed held-out exam, with the active skills (or none, to compare)
-//   POST { op: "dream", maxCost? }       it dreams now: digests its finished cycles into lessons (api/_lib/memory.js)
-//   POST { op: "memory", id, action }    a person pins, unpins or forgets one lesson
-//   POST { op: "translate", texts, to }  what the models wrote, in the language the person reads (api/_lib/translate.js)
+//   POST { op: "exam", scenario, bare? } sealed held-out regression thermometer, with active skills (or none)
+//   POST { op: "dream", maxCost? }       digests finished cycles into lessons (api/_lib/memory.js)
+//   POST { op: "memory", id, action }    pins, unpins or forgets one lesson
+//   POST { op: "translate", texts, to }  translates model output into the reader's language
 import * as core from "@skillab/agent-core";
-import { EFFORTS, familyOf, META_MODELS, pickId } from "@skillab/research";
+import {
+  classificationOf,
+  EFFORTS,
+  familyOf,
+  fetchResearch,
+  hasVerifiableSource,
+  META_MODELS,
+  parseTriage,
+  pickId,
+  TRIAGE_SYSTEM,
+  triagePrompt,
+} from "@skillab/research";
 import {
   benchSummary,
   harnessVerdict,
@@ -19,8 +36,10 @@ import {
   parseProposal,
   PLANNER_SYSTEM,
   plannerPrompt,
+  regressionVerdict,
   scenarioOf,
   scoreAnswers,
+  skillBuildPrompt,
   targetOf,
 } from "./_lib/agent.js";
 import { requireUser } from "./_lib/auth.js";
@@ -29,7 +48,16 @@ import { budgetOf } from "./_lib/harness.js";
 import { harnessed, keyOf, MODEL_TIMEOUT_MS } from "./_lib/harnessed.js";
 import { HttpError, handle, json, readJson } from "./_lib/http.js";
 import { activeCore } from "./_lib/cores.js";
-import { DIRECTOR_SYSTEM, directorPrompt, estimateCycle, parseDirection, usableFamilies } from "./_lib/director.js";
+import {
+  DECIDE_SYSTEM,
+  decidePrompt,
+  DIRECTOR_SYSTEM,
+  directorPrompt,
+  estimateCycle,
+  parseDecision,
+  parseDirection,
+  usableFamilies,
+} from "./_lib/director.js";
 import {
   activeMemories,
   BUDGETS,
@@ -49,14 +77,18 @@ import {
 import { materialize, runSandboxed } from "./_lib/sandbox.js";
 import { cleanTexts, parseTranslation, TRANSLATE_SYSTEM, translatePrompt } from "./_lib/translate.js";
 import { publicScenario, runCore } from "./_lib/solver.js";
+import { loadVoices } from "./_lib/voices.js";
+import { missingForRuns, startCodeRun } from "./evolve.js";
 
-const RUNNING = ["dream", "plan", "baseline", "propose", "validate"];
+/** Primary inverted phases + legacy phases (so any old in-flight cycle still finishes cleanly). */
+const RUNNING = ["dream", "observe", "filter", "decide", "build", "measure", "plan", "baseline", "propose", "validate"];
 /** Per-cycle spending cap: default, and the range a person can choose (USD). */
 export const RUN_CAP = { default: 0.5, min: 0.05, max: 20 };
 const TRACE_MAX = 60;
 const MODEL_ID = /^[A-Za-z0-9._:/-]{2,80}$/;
 /** Model calls the agent's core may make in one exam inside the app (the function has 120 s in total). */
 const CORE_MAX_CALLS = 3;
+const githubToken = () => process.env.GITHUB_TOKEN || process.env.AGENT_GH_TOKEN || undefined;
 
 /** @param {any} r */
 const skillOut = (r) => ({
@@ -104,10 +136,9 @@ async function activeSkills(pool, userId, scenario) {
 }
 
 /**
- * The executor takes an exam: the agent's own core (packages/agent-core) answers, every model call it makes goes
- * through the harness, and the answers are scored here with the truth the core never sees.
+ * The executor takes a regression exam: the agent's own core (packages/agent-core) answers, every model call it makes
+ * goes through the harness, and the answers are scored here with the truth the core never sees.
  * @param {import("pg").Pool} pool @param {string} userId @param {Awaited<ReturnType<typeof keyOf>>} k
- * `cap` is what is left of the cycle's spending cap (if any); `rec` gets each model call for the cycle's trace.
  * @param {{ kind: string, model: string, effort: string | null, sc: any, skills: { context: string, version: number, instructions: string }[], groups: { set: string, batches: any[] }[], cap?: number, rec?: (e: Record<string, unknown>) => void }} exam
  */
 async function takeExam(pool, userId, k, exam) {
@@ -190,9 +221,10 @@ async function post(request) {
   const op = body.op;
 
   if (op === "start") {
-    const auto = body.auto === true;
-    // letting it decide: the director picks the scenario in its first step; until then the cycle points at the asked one
-    const sc = scenarioOf(body.scenario) ?? (auto ? scenarioOf(benchSummary().find((b) => !b.legacy)?.id) : null);
+    const auto = body.auto !== false;
+    const requestedScenario = typeof body.scenario === "string" && body.scenario.trim() ? body.scenario.trim() : null;
+    const defaultSc = benchSummary().find((b) => !b.legacy)?.id ?? "codigo";
+    const sc = scenarioOf(requestedScenario ?? defaultSc);
     if (!sc) throw new HttpError(400, "Choose one of the bench scenarios");
     if (sc.legacy) throw new HttpError(400, "That exam was retired: choose one of the benchmark-style exams", { reason: "legacy" });
     const asked = Number(body.maxCost);
@@ -212,13 +244,14 @@ async function post(request) {
       [user.id, RUNNING],
     );
     if (busy[0]) throw new HttpError(409, "A cycle is already running; finish it first", { reason: "busy", job: jobOut(busy[0]) });
-    // letting it decide: with enough cycles it hasn't digested, it sleeps on them first, then plans with the lessons
+    // Inverted loop: always starts by OBSERVING trends & curated voices (after optional dream if due)
     const sleepy = auto && (await undigested(pool, user.id)) >= DREAM_AFTER;
     const { rows } = await pool.query(
       `INSERT INTO app.agent_jobs (user_id, scenario, executor, planner, effort, phase, state)
        VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
-      [user.id, sc.id, executor, planner, effort, sleepy ? "dream" : auto ? "plan" : "baseline", JSON.stringify({
+      [user.id, sc.id, executor, planner, effort, sleepy ? "dream" : "observe", JSON.stringify({
         guidance, cost: 0, maxCost, auto, lang,
+        preferredScenario: requestedScenario,
         trace: [{ at: new Date().toISOString(), tool: auto ? "director" : "human", note: auto ? "handed-over" : "started" }],
       })],
     );
@@ -245,7 +278,6 @@ async function post(request) {
     const save = async (/** @type {string} */ phase, /** @type {Record<string, any>} */ state) => {
       const { running: _r, ...rest } = state;
       if (Array.isArray(rest.trace)) rest.trace = rest.trace.slice(-TRACE_MAX);
-      // the director's step may change what the cycle works on and with which model
       const { rows } = await pool.query(
         "UPDATE app.agent_jobs SET phase = $2, state = $3, scenario = $4, executor = $5, effort = $6, updated_at = now() WHERE id = $1 RETURNING *",
         [job.id, phase, JSON.stringify(rest), job.scenario, job.executor, job.effort],
@@ -255,7 +287,7 @@ async function post(request) {
     /** @type {Record<string, any>} */
     const state = { ...job.state, error: null };
     try {
-      const next = await runPhase(pool, user.id, job, state);
+      const next = await runPhase(request, pool, user.id, job, state);
       return json({ job: jobOut(await save(next, state)) });
     } catch (err) {
       if (err instanceof HttpError && err.extra.reason === "run-budget") {
@@ -381,9 +413,9 @@ async function post(request) {
 
 /**
  * Runs the job's current phase and returns the next one. Mutates `state`.
- * @param {import("pg").Pool} pool @param {string} userId @param {any} job @param {Record<string, any>} state
+ * @param {Request} request @param {import("pg").Pool} pool @param {string} userId @param {any} job @param {Record<string, any>} state
  */
-async function runPhase(pool, userId, job, state) {
+async function runPhase(request, pool, userId, job, state) {
   const k = await keyOf(pool, userId);
   const spend = (/** @type {number} */ c) => { state.cost = Number(state.cost ?? 0) + c; };
   // what is left of this cycle's own cap (cycles from before caps existed have none)
@@ -398,9 +430,342 @@ async function runPhase(pool, userId, job, state) {
       rec({ tool: "dream", model: job.planner, cost: out.cost, ms: Date.now() - t0, note: `${out.dream.jobs}` });
       state.dream = { id: out.dream.id, jobs: out.dream.jobs, summary: out.dream.summary, stats: out.dream.stats };
     }
-    return "plan";
+    return "observe";
   }
 
+  // ── PHASE 1: OBSERVE (HN + GitHub Trending + arXiv + Hugging Face + curated voices) ──
+  if (job.phase === "observe") {
+    const t0 = Date.now();
+    const voices = await loadVoices(pool, userId);
+    const { items: raw, sources } = await fetchResearch({
+      signal: AbortSignal.timeout(10_000),
+      githubToken: githubToken(),
+      voices,
+    });
+    // Hard rule: nothing enters without a verifiable source URL
+    const items = raw.filter(hasVerifiableSource).map((s) => ({
+      id: s.id,
+      source: s.source ?? "hackernews",
+      title: s.title,
+      url: s.url ?? s.discussionUrl ?? s.hnUrl,
+      discussionUrl: s.discussionUrl ?? s.hnUrl,
+      hnUrl: s.hnUrl,
+      author: s.author ?? "",
+      points: s.points ?? 0,
+      comments: s.comments ?? 0,
+      postedAt: s.postedAt,
+      summary: (s.summary ?? "").slice(0, 300),
+      hint: s.hint ?? null,
+    }));
+    state.observed = { at: new Date().toISOString(), sources, count: items.length, items };
+    rec({ tool: "radar", ms: Date.now() - t0, note: `${items.length}` });
+    if (!items.length) {
+      state.outcome = "no-sources";
+      return "done";
+    }
+    return "filter";
+  }
+
+  // ── PHASE 2: FILTER (incorporate / watch / skip, 1-line reason + cited source) ──
+  if (job.phase === "filter") {
+    const observed = Array.isArray(state.observed?.items) ? state.observed.items : [];
+    const stories = observed.filter(hasVerifiableSource);
+    if (!stories.length) {
+      state.outcome = "no-sources";
+      return "done";
+    }
+    const lang = state.lang === "es" ? "es" : "en";
+    const filterModel = job.executor || k.model;
+    const effort = effortFor(filterModel, "low", "low");
+    const prompt = triagePrompt(stories, lang);
+    const t0 = Date.now();
+    const run = await harnessed(pool, userId, k, {
+      kind: "radar",
+      model: filterModel,
+      effort,
+      system: TRIAGE_SYSTEM,
+      prompt,
+      cap: left(),
+    });
+    spend(run.cost);
+    /** @type {ReturnType<typeof parseTriage>} */
+    let assessments;
+    try {
+      assessments = parseTriage(run.text, stories);
+    } catch (err) {
+      state.outcome = "planner-failed";
+      state.detail = err instanceof Error ? err.message : "unreadable filter";
+      rec({ tool: "filter", model: filterModel, cost: run.cost, ms: Date.now() - t0, tokens: run.usage.input + run.usage.output, note: "unreadable" });
+      return "done";
+    }
+    const byId = new Map(stories.map((/** @type {any} */ s) => [s.id, s]));
+    const filtered = [];
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      for (const a of assessments) {
+        const s = byId.get(a.id);
+        if (!s || !hasVerifiableSource(s)) continue;
+        const citedUrl = s.url ?? s.discussionUrl ?? s.hnUrl;
+        await client.query(
+          `INSERT INTO app.research_notes (user_id, source, external_id, title, url, discussion_url, points, posted_at,
+             capability, verdict, gain, cost, why, provider, model)
+           VALUES ($1, $15, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+           ON CONFLICT (user_id, source, external_id) DO UPDATE SET title = EXCLUDED.title, url = EXCLUDED.url,
+             discussion_url = EXCLUDED.discussion_url, points = EXCLUDED.points,
+             capability = EXCLUDED.capability, verdict = EXCLUDED.verdict, gain = EXCLUDED.gain, cost = EXCLUDED.cost,
+             why = EXCLUDED.why, provider = EXCLUDED.provider, model = EXCLUDED.model, created_at = now()`,
+          [userId, s.id, s.title, citedUrl, s.discussionUrl ?? s.hnUrl, s.points ?? 0, s.postedAt, a.capability, a.verdict, a.gain, a.cost, a.why, k.provider, filterModel, s.source ?? "hackernews"],
+        );
+        filtered.push({
+          id: s.id,
+          source: s.source ?? "hackernews",
+          author: s.author ?? "",
+          title: s.title,
+          url: citedUrl,
+          capability: a.capability,
+          verdict: a.verdict,
+          classification: classificationOf(a.verdict),
+          gain: a.gain,
+          cost: a.cost,
+          why: a.why,
+        });
+      }
+      await client.query("COMMIT");
+    } catch (err) {
+      await client.query("ROLLBACK");
+      throw err;
+    } finally {
+      client.release();
+    }
+    const incorporate = filtered.filter((f) => f.classification === "incorporate");
+    const watch = filtered.filter((f) => f.classification === "watch");
+    const skip = filtered.filter((f) => f.classification === "skip");
+    state.filtered = { total: filtered.length, incorporate, watch, skip };
+    rec({ tool: "filter", model: filterModel, cost: run.cost, ms: Date.now() - t0, tokens: run.usage.input + run.usage.output, note: `${incorporate.length}/${filtered.length}` });
+    if (!incorporate.length) {
+      state.outcome = "nothing-to-incorporate";
+      return "done";
+    }
+    return "decide";
+  }
+
+  // ── PHASE 3: DECIDE (propose ONE incorporation: skill or code, source + expected improvement + measurement plan) ──
+  if (job.phase === "decide") {
+    const findings = Array.isArray(state.filtered?.incorporate) ? state.filtered.incorporate : [];
+    if (!findings.length) {
+      state.outcome = "nothing-to-incorporate";
+      return "done";
+    }
+    const bench = benchSummary().filter((b) => !b.legacy);
+    const [{ rows: skillCounts }, own, memories] = await Promise.all([
+      pool.query("SELECT scenario, COUNT(*)::int AS n FROM app.agent_skills WHERE user_id = $1 AND status = 'active' GROUP BY scenario", [userId]),
+      activeCore(pool, userId),
+      activeMemories(pool, userId),
+    ]);
+    const memory = recall(memories, { budget: BUDGETS.director });
+    if (memory.ids.length) {
+      await markUsed(pool, memory.ids);
+      rec({ tool: "memory", note: `${memory.ids.length}`, ids: memory.ids.slice(0, 12) });
+    }
+    const families = usableFamilies(k.models).map((f) => ({
+      family: f.family, name: f.name, id: /** @type {string} */ (f.id), usd: f.usd, sees: f.sees, effort: f.effort,
+      cycle: Object.fromEntries(bench.map((b) => [b.id, estimateCycle(scenarioOf(b.id), /** @type {string} */ (f.id), job.planner)])),
+    }));
+    const fallbackFamilies = families.length ? families : [{ family: "spark", name: "Muse Spark", id: job.executor, usd: /** @type {[number, number]} */ ([1.25, 4.25]), sees: true, effort: true, cycle: {} }];
+    const capNow = typeof left() === "number" ? /** @type {number} */ (left()) : Number(state.maxCost ?? RUN_CAP.default);
+    const codeReady = missingForRuns().length === 0;
+    const prompt = decidePrompt({
+      findings,
+      bench,
+      skills: skillCounts,
+      core: { version: own ? `v${own.version} (${own.core_version})` : core.CORE_VERSION, strategy: own ? own.strategy : core.STRATEGY },
+      families: fallbackFamilies,
+      cap: capNow,
+      codeReady,
+      guidance: String(state.guidance ?? ""),
+      lang: String(state.lang ?? "en"),
+      memory: memory.text,
+    });
+    const t0 = Date.now();
+    const run = await harnessed(pool, userId, k, {
+      kind: "direct",
+      model: job.planner,
+      effort: effortFor(job.planner, "medium", "medium"),
+      system: DECIDE_SYSTEM,
+      prompt,
+      cap: left(),
+    });
+    spend(run.cost);
+    const decision = parseDecision(run.text, {
+      findings,
+      bench,
+      families: fallbackFamilies,
+      cap: Math.max(0, capNow - run.cost),
+      preferredScenario: typeof state.preferredScenario === "string" ? state.preferredScenario : null,
+    });
+    job.scenario = decision.scenario;
+    job.executor = decision.executor || job.executor;
+    job.effort = decision.effort;
+    state.decision = decision;
+    state.plan = {
+      scenario: decision.scenario,
+      family: decision.family,
+      executor: decision.executor,
+      effort: decision.effort,
+      why: decision.why,
+      steps: [
+        { tool: "radar", why: "observe trends and curated voices" },
+        { tool: "filter", why: "filter with verifiable sources" },
+        { tool: "director", why: decision.title },
+        { tool: decision.kind === "code" ? "code" : "planner", why: decision.expectedGain },
+        { tool: "exam", why: decision.measurementPlan },
+        { tool: "human", why: "mandatory approval before activation" },
+      ],
+      proposals: [],
+      estimate: null,
+      fixes: decision.fixes,
+    };
+    rec({ tool: "director", model: job.planner, cost: run.cost, ms: Date.now() - t0, tokens: run.usage.input + run.usage.output, note: decision.why, idea: decision.sourceId });
+    return "build";
+  }
+
+  // ── PHASE 4: BUILD ISOLATED (candidate skill OR isolated code branch/PR) ──
+  if (job.phase === "build") {
+    const decision = state.decision;
+    if (!decision || !decision.source?.url) {
+      state.outcome = "planner-failed";
+      state.detail = "missing decision or verifiable source";
+      return "done";
+    }
+    if (decision.kind === "code") {
+      const missing = missingForRuns();
+      const proposal = {
+        title: decision.title,
+        hypothesis: decision.expectedGain,
+        plan: decision.measurementPlan,
+        source: `${decision.source.source}: ${decision.source.title} (${decision.source.url})`,
+        sourceId: decision.sourceId,
+        sourceUrl: decision.source.url,
+        jobId: job.id,
+        by: job.planner,
+      };
+      if (missing.length) {
+        state.codeRun = { status: "needs-setup", missing, proposal };
+        state.outcome = "code-needs-setup";
+        rec({ tool: "code", note: "needs-setup", idea: decision.sourceId });
+        return "done";
+      }
+      try {
+        const codeRun = await startCodeRun(request, pool, userId, {
+          proposal,
+          builder: "muse-code",
+          maxUsd: Math.max(0.2, left() ?? RUN_CAP.default),
+        });
+        state.codeRun = { id: codeRun.id, status: codeRun.status, proposal, prUrl: null, branch: null };
+        rec({ tool: "code", note: codeRun.id, idea: decision.sourceId });
+        trace(state, { phase: "awaiting", tool: "human", note: "waiting" });
+        return "awaiting";
+      } catch (err) {
+        state.codeRun = { status: "failed", error: err instanceof Error ? err.message : "dispatch failed", proposal };
+        state.outcome = "code-dispatch-failed";
+        rec({ tool: "code", note: "failed", idea: decision.sourceId });
+        return "done";
+      }
+    }
+
+    const sc = scenarioOf(job.scenario);
+    if (!sc) throw new HttpError(400, "This cycle's scenario no longer exists");
+    const active = await activeSkills(pool, userId, sc.id);
+    const memory = recall(await activeMemories(pool, userId), { budget: BUDGETS.planner, scenario: sc.id, context: decision.context });
+    if (memory.ids.length) {
+      await markUsed(pool, memory.ids);
+      rec({ tool: "memory", note: `${memory.ids.length}`, ids: memory.ids.slice(0, 12) });
+    }
+    const { prompt } = skillBuildPrompt(sc, active, decision, String(state.guidance ?? ""), memory.text);
+    const effort = effortFor(job.planner, "high", "high");
+    const t0 = Date.now();
+    const run = await harnessed(pool, userId, k, { kind: "propose", model: job.planner, effort, system: PLANNER_SYSTEM, prompt, cap: left() });
+    spend(run.cost);
+    rec({ tool: "planner", model: job.planner, cost: run.cost, ms: Date.now() - t0, tokens: run.usage.input + run.usage.output, idea: decision.sourceId });
+    let proposal;
+    try {
+      proposal = parseProposal(sc, run.text);
+    } catch (err) {
+      state.outcome = "planner-failed";
+      state.detail = err instanceof Error ? err.message : "unreadable";
+      return "done";
+    }
+    const { rows: ver } = await pool.query(
+      "SELECT COALESCE(MAX(version), 0)::int AS v FROM app.agent_skills WHERE user_id = $1 AND scenario = $2 AND context = $3",
+      [userId, sc.id, proposal.context],
+    );
+    const parent = active.find((s) => s.context === proposal.context);
+    const { rows } = await pool.query(
+      `INSERT INTO app.agent_skills (user_id, scenario, context, version, instructions, rationale, parent_id, model, note_id, job_id)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING *`,
+      [userId, sc.id, proposal.context, (ver[0]?.v ?? 0) + 1, proposal.instructions, proposal.rationale, parent?.id ?? null, job.planner, decision.sourceId, job.id],
+    );
+    state.candidate = { ...skillOut(rows[0]), parentInstructions: parent?.instructions ?? null, source: decision.source };
+    rec({ tool: "library", note: `${proposal.context} v${rows[0].version}`, idea: decision.sourceId });
+    return "measure";
+  }
+
+  // ── PHASE 5: MEASURE (exams strictly as regression thermometer: before vs after + cost) ──
+  if (job.phase === "measure") {
+    const sc = scenarioOf(job.scenario);
+    if (!sc) throw new HttpError(400, "This cycle's scenario no longer exists");
+    const cand = state.candidate;
+    if (!cand) throw new HttpError(409, "This cycle has no candidate");
+    const active = await activeSkills(pool, userId, sc.id);
+
+    const beforeRun = await takeExam(pool, userId, k, {
+      kind: "eval",
+      model: job.executor,
+      effort: job.effort,
+      sc,
+      skills: active,
+      groups: [{ set: "validation", batches: sc.sets.validation }],
+      cap: left(),
+      rec,
+    });
+    spend(beforeRun.cost);
+    const before = beforeRun.scores.validation ?? {};
+    state.core = beforeRun.core;
+    state.skillsUsed = active.map((s) => ({ context: s.context, version: s.version }));
+    state.before = { practice: {}, validation: before, answered: beforeRun.answered, total: beforeRun.rows.length };
+
+    const withCandidate = [...active.filter((s) => s.context !== cand.context), { context: cand.context, version: cand.version, instructions: cand.instructions }];
+    const afterRun = await takeExam(pool, userId, k, {
+      kind: "eval",
+      model: job.executor,
+      effort: job.effort,
+      sc,
+      skills: withCandidate,
+      groups: [{ set: "validation", batches: sc.sets.validation }],
+      cap: left(),
+      rec,
+    });
+    spend(afterRun.cost);
+    const after = afterRun.scores.validation ?? {};
+    state.after = after;
+    state.measurementCost = Number((beforeRun.cost + afterRun.cost).toFixed(6));
+    rec({ tool: "grader", note: `${beforeRun.marked.filter((m) => m.ok).length}/${beforeRun.rows.length} → ${afterRun.marked.filter((m) => m.ok).length}/${afterRun.rows.length}` });
+
+    const verdict = { ...regressionVerdict(before, after, cand.context), before, after, measurementCost: state.measurementCost };
+    state.verdict = verdict;
+    await pool.query(
+      `UPDATE app.agent_skills SET verdict = $2, status = CASE WHEN $3 THEN status ELSE 'rejected' END,
+         decided_at = CASE WHEN $3 THEN decided_at ELSE now() END WHERE id = $1`,
+      [cand.id, JSON.stringify(verdict), verdict.pass],
+    );
+    if (!verdict.pass) state.outcome = "harness-rejected";
+    rec({ tool: "harness", note: verdict.reason });
+    if (verdict.pass) trace(state, { phase: "awaiting", tool: "human", note: "waiting" });
+    return verdict.pass ? "awaiting" : "done";
+  }
+
+  // ── LEGACY PHASES (only for cycles created before the inversion so they finish cleanly) ──
   if (job.phase === "plan") {
     const t0 = Date.now();
     const decided = await direct(pool, userId, k, job, state, left());
@@ -443,7 +808,6 @@ async function runPhase(pool, userId, job, state) {
       [userId],
     );
     if (ideas.length) rec({ tool: "radar", note: `${ideas.length}` });
-    // what it remembers about this exam (and this situation first), within the planner's budget
     const memory = recall(await activeMemories(pool, userId), { budget: BUDGETS.planner, scenario: sc.id, context: targetOf(sc, state.practice ?? []) });
     if (memory.ids.length) {
       await markUsed(pool, memory.ids);
@@ -513,8 +877,7 @@ function trace(/** @type {Record<string, any>} */ state, /** @type {Record<strin
 }
 
 /**
- * The director's step: Muse Wonder (or the planner the cycle has) decides this cycle's scenario, executor and
- * effort within the cap, and may propose capabilities the lab doesn't use yet.
+ * Legacy director step (kept for in-flight pre-inversion jobs).
  * @param {import("pg").Pool} pool @param {string} userId @param {Awaited<ReturnType<typeof keyOf>>} k @param {any} job
  * @param {Record<string, any>} state @param {number | undefined} cap
  */

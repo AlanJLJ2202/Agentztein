@@ -14,14 +14,14 @@ const L = {
   kicker: E("Self-change · your Meta key", "Auto-cambio · tu llave de Meta"),
   title: E("Your agent rewrites its own code", "Tu agente reescribe su propio código"),
   lead: E(
-    "Not a text skill: real code. Your agent has its own copy of its core. Muse Wonder proposes one change, Muse Code writes it in a sandbox, and the judge gives your current version and the new one an exam generated on the spot. The new one replaces yours only if it scores higher and breaks nothing.",
-    "No una habilidad de texto: código real. Tu agente tiene su propia copia de su núcleo. Muse Wonder propone un cambio, Muse Code lo escribe en un sandbox y el juez examina tu versión actual y la nueva con un examen generado en el momento. La nueva reemplaza a la tuya solo si saca más y no rompe nada.",
+    "Real code, never pushed straight to production. A change to your core is built in an isolated sandbox, checked with the regression thermometer and opened as an isolated branch/PR. Nothing activates or merges without your explicit approval.",
+    "Código real, nunca aplicado directo a producción. Cada cambio a tu núcleo se construye en un sandbox aislado, pasa por el termómetro de regresión y queda como rama/PR aislado. Nada se activa ni se fusiona sin tu aprobación explícita.",
   ),
   pipeline: [
-    { who: "Muse Wonder", what: E("proposes a hypothesis", "propone una hipótesis") },
-    { who: "Muse Code", what: E("changes your core in a sandbox", "cambia tu núcleo en un sandbox") },
-    { who: "Muse Spark", what: E("takes a fresh exam, old vs new", "presenta un examen nuevo, viejo vs nuevo") },
-    { who: E("Judge", "Juez"), what: E("adopts it only if it improves", "lo adopta solo si mejora") },
+    { who: "Muse Wonder", what: E("proposes 1 change from radar", "propone 1 cambio del radar") },
+    { who: "Muse Code", what: E("builds in isolated branch / PR", "construye en rama / PR aislado") },
+    { who: "Muse Spark", what: E("checks regression (before vs after)", "mide regresión (antes vs después)") },
+    { who: E("You", "Tú"), what: E("approve before activation or merge", "apruebas antes de activar o fusionar") },
   ],
   today: E("Your core today", "Tu núcleo hoy"),
   platform: E("the platform's (v0)", "el de la plataforma (v0)"),
@@ -43,22 +43,27 @@ const L = {
   runs: E("Runs", "Corridas"),
   versions: E("Your versions", "Tus versiones"),
   none: E("No runs yet. The first one starts here.", "Todavía no hay corridas. La primera empieza aquí."),
-  noVersions: E("You still run the platform's core. Your first version that passes the judge will appear here.", "Todavía corres el núcleo de la plataforma. Tu primera versión que pase al juez aparecerá aquí."),
+  noVersions: E("You still run the platform's core. Your first candidate that passes regression will wait here for your approval.", "Todavía corres el núcleo de la plataforma. Tu primera versión candidata que pase regresión te esperará aquí."),
   status: {
-    queued: E("queued", "en cola"), building: E("building", "construyendo"), passed: E("adopted", "adoptada"),
-    rejected: E("rejected by the judge", "rechazada por el juez"), failed: E("failed", "falló"),
-    active: E("active", "activa"), retired: E("previous", "anterior"), candidate: E("candidate", "candidata"),
+    queued: E("queued", "en cola"), building: E("building", "construyendo"), passed: E("passed regression · awaits you", "pasó regresión · te espera"),
+    rejected: E("rejected", "rechazada"), failed: E("failed", "falló"),
+    active: E("active", "activa"), retired: E("previous", "anterior"), candidate: E("awaiting your approval", "espera tu aprobación"),
   } as Record<string, Text>,
   reasons: {
-    improves: E("improves", "mejora"), "no-gain": E("doesn't improve enough", "no mejora lo suficiente"),
+    improves: E("improves, no regression", "mejora, cero regresión"),
+    "no-regression": E("no regression", "cero regresión"),
+    "no-gain": E("no regression (steady)", "sin regresión (estable)"),
     regression: E("breaks a scenario", "rompe un escenario"), broken: E("fails where yours works", "falla donde la tuya funciona"),
     rules: E("breaks the rules", "rompe las reglas"),
   } as Record<string, Text>,
-  use: E("Use this one", "Usar esta"),
+  approve: E("Approve & activate", "Aprobar y activar"),
+  reject: E("Reject", "Rechazar"),
+  use: E("Rollback to this version", "Volver a esta versión"),
   backToPlatform: E("Go back to the platform's core", "Volver al núcleo de la plataforma"),
   showCode: E("Code", "Código"),
   hideCode: E("Hide", "Ocultar"),
   ci: E("run in GitHub Actions", "corrida en GitHub Actions"),
+  pr: E("Review PR in GitHub", "Revisar PR en GitHub"),
 };
 
 const score = (b: { correct: number; total: number } | null | undefined) => (b ? `${b.correct}/${b.total}` : "—");
@@ -89,7 +94,7 @@ export function Evolve({ client, go }: { client: Api; go: (t: Tab) => void }) {
     setBusy(true); setError("");
     try {
       await client.evolveOp(body);
-      if (body.op !== "activate") { setTitle(""); setIdea(""); setGuidance(""); }
+      if (body.op !== "activate" && body.op !== "decide") { setTitle(""); setIdea(""); setGuidance(""); }
       await load();
     } catch (e) {
       if (e instanceof ApiError && e.reason === "no-key") go("brain");
@@ -169,10 +174,17 @@ export function Evolve({ client, go }: { client: Api; go: (t: Tab) => void }) {
                   <span className="small muted">
                     {c.verdict && <>{score(c.verdict.base)} → {score(c.verdict.head)} ({c.verdict.gain >= 0 ? "+" : ""}{c.verdict.gain}) · {t(L.reasons[c.verdict.reason] ?? E(c.verdict.reason, c.verdict.reason))}</>}
                     {c.changed.length > 0 && <> · {c.changed.join(", ")}</>}
+                    {c.verdict?.prUrl && <> · <a href={c.verdict.prUrl} target="_blank" rel="noreferrer">{t(L.pr)} ↗</a></>}
                   </span>
                   {c.changes && <p className="small">{c.changes.split("\n")[0]}</p>}
                   <span className="row" style={{ gap: 8, flexWrap: "wrap" }}>
-                    {c.status !== "active" && c.verdict?.pass && <button type="button" className="btn small ghost" disabled={busy} onClick={() => void act({ op: "activate", coreId: c.id })}>{t(L.use)}</button>}
+                    {c.status === "candidate" && c.verdict?.pass && (
+                      <>
+                        <button type="button" className="btn small" disabled={busy} onClick={() => void act({ op: "decide", coreId: c.id, decision: "approved" })}>✓ {t(L.approve)}</button>
+                        <button type="button" className="btn small ghost" disabled={busy} onClick={() => void act({ op: "decide", coreId: c.id, decision: "rejected" })}>✕ {t(L.reject)}</button>
+                      </>
+                    )}
+                    {c.status === "retired" && c.verdict?.pass && <button type="button" className="btn small ghost" disabled={busy} onClick={() => void act({ op: "activate", coreId: c.id })}>{t(L.use)}</button>}
                     <button type="button" className="btn small ghost" onClick={() => void toggleCode(c)}>{code?.id === c.id ? t(L.hideCode) : t(L.showCode)}</button>
                   </span>
                   {code?.id === c.id && Object.entries(code.files).filter(([p]) => p.startsWith("src/")).map(([p, text]) => (
@@ -193,12 +205,13 @@ function RunItem({ r }: { r: EvolveRun }) {
   const t = useT();
   const live = r.status === "queued" || r.status === "building";
   return (
-    <li className={`evo-${r.status === "passed" ? "merged" : r.status === "rejected" || r.status === "failed" ? "closed" : "open"}`}>
+    <li className={`evo-${r.approval === "approved" ? "merged" : r.status === "rejected" || r.status === "failed" || r.approval === "rejected" ? "closed" : "open"}`}>
       <span className="row" style={{ gap: 8, flexWrap: "wrap" }}><ChangeTag kind="code" />{live && <span className="spin" aria-hidden="true" />} <b>{r.proposal.title}</b></span>
       <span className="small muted">
         {t(L.status[r.status] ?? E(r.status, r.status))}{r.stage && live ? ` · ${r.stage}` : ""} · {r.builder}
         {r.verdict && <> · {score(r.base)} → {score(r.head)} ({r.verdict.gain >= 0 ? "+" : ""}{r.verdict.gain}) · {t(L.reasons[r.verdict.reason] ?? E(r.verdict.reason, r.verdict.reason))}</>}
         {r.costUsd > 0 && <> · ${r.costUsd.toFixed(3)}</>}
+        {r.prUrl && <> · <a href={r.prUrl} target="_blank" rel="noreferrer">{t(L.pr)} ↗</a></>}
         {r.ciUrl && <> · <a href={r.ciUrl} target="_blank" rel="noreferrer">{t(L.ci)}</a></>}
       </span>
       {r.proposal.hypothesis && <p className="small">{r.proposal.hypothesis}</p>}

@@ -30,7 +30,7 @@ const KIND: Record<ChangeKind, { label: Text; icon: string; hint: Text }> = {
   },
   code: {
     label: E("Code change", "Cambio de código"), icon: "{}",
-    hint: E("Real code: it rewrites its own core, and a judge adopts it only if it scores higher.", "Código real: reescribe su propio núcleo y un juez lo adopta solo si saca más."),
+    hint: E("Real code: edits its core in an isolated branch/PR, measured for regressions, waiting for your approval.", "Código real: edita su núcleo en rama/PR aislado, medido contra regresiones y esperando tu aprobación."),
   },
   tool: {
     label: E("New tool", "Nueva herramienta"), icon: "⚒",
@@ -99,27 +99,43 @@ export function summarize(job: Job, sc: BenchScenario | undefined, tr: (x: Text)
   const recalledN = recalled.size || trace.filter((e) => e.tool === "memory").reduce((a, e) => a + (Number(e.note) || 0), 0);
   if (recalledN) items.push({ icon: "◎", color: "#7a6cf0", text: tr(E(`Remembered ${recalledN} lesson${recalledN === 1 ? "" : "s"} from earlier cycles.`, `Recordó ${recalledN} ${recalledN === 1 ? "lección" : "lecciones"} de ciclos anteriores.`)) });
 
-  if (s.plan) {
+  if (s.observed) {
+    const okSrcs = s.observed.sources.filter((x) => x.ok && x.count > 0).length;
     items.push({
-      icon: "✦", color: "#6d5ce8", decision: true,
-      text: tr(E(`Chose to practice ${exam} with ${job.executor}${job.effort ? ` (${job.effort})` : ""}. ${s.plan.why}`, `Eligió practicar ${exam} con ${job.executor}${job.effort ? ` (${job.effort})` : ""}. ${s.plan.why}`)),
-    });
-  } else if (trace[0]?.tool === "human") {
-    items.push({ icon: "☺", color: "#e8a200", text: tr(E(`You chose ${exam} with ${job.executor}.`, `Tú elegiste ${exam} con ${job.executor}.`)) });
-  }
-
-  if (s.before) {
-    const v = sum(s.before.validation);
-    const p = sum(s.before.practice);
-    const wrong = p.total - p.correct;
-    const per = Object.entries(s.before.validation).map(([c, x]) => `${ctx(c)} ${frac(x)}`).join(" · ");
-    items.push({
-      icon: "✓", color: "#0081fb",
+      icon: "Y", color: "#ff6600",
       text: tr(E(
-        `First exam: ${frac(v)} on validation (${per}).${wrong ? ` It got ${wrong} practice question${wrong === 1 ? "" : "s"} wrong: that's what it studies.` : ""}`,
-        `Primer examen: ${frac(v)} en validación (${per}).${wrong ? ` Falló ${wrong} pregunta${wrong === 1 ? "" : "s"} de práctica: eso es lo que estudia.` : ""}`,
+        `1. Observed ${s.observed.count} verifiable findings across ${okSrcs} live sources (HN, GitHub Trending, arXiv, Hugging Face and curated voices).`,
+        `1. Observó ${s.observed.count} hallazgos verificables en ${okSrcs} fuentes activas (HN, GitHub Trending, arXiv, Hugging Face y voces curadas).`,
       )),
     });
+  }
+
+  if (s.filtered) {
+    items.push({
+      icon: "⑂", color: "#e8a200", decision: true,
+      text: tr(E(
+        `2. Filtered ${s.filtered.total} findings with source citation: ${s.filtered.incorporate.length} incorporate · ${s.filtered.watch.length} watch · ${s.filtered.skip.length} skip.`,
+        `2. Filtró ${s.filtered.total} hallazgos con fuente citada: ${s.filtered.incorporate.length} incorporar · ${s.filtered.watch.length} vigilar · ${s.filtered.skip.length} descartar.`,
+      )),
+    });
+  }
+
+  if (s.decision) {
+    items.push({
+      icon: "✦", color: "#6d5ce8", decision: true,
+      tag: { kind: s.decision.kind === "code" ? "code" : "skill" },
+      text: tr(E(
+        `3. Proposed 1 ${s.decision.kind} incorporation: “${s.decision.title}” (source: ${s.decision.source.title}). Expected gain: ${s.decision.expectedGain}`,
+        `3. Propuso 1 incorporación de ${s.decision.kind === "code" ? "código" : "skill"}: «${s.decision.title}» (fuente: ${s.decision.source.title}). Mejora esperada: ${s.decision.expectedGain}`,
+      )),
+    });
+  } else if (s.plan) {
+    items.push({
+      icon: "✦", color: "#6d5ce8", decision: true,
+      text: tr(E(`Chose ${exam} with ${job.executor}${job.effort ? ` (${job.effort})` : ""}. ${s.plan.why}`, `Eligió ${exam} con ${job.executor}${job.effort ? ` (${job.effort})` : ""}. ${s.plan.why}`)),
+    });
+  } else if (trace[0]?.tool === "human" && !s.observed) {
+    items.push({ icon: "☺", color: "#e8a200", text: tr(E(`You chose ${exam} with ${job.executor}.`, `Tú elegiste ${exam} con ${job.executor}.`)) });
   }
 
   if (cand) {
@@ -127,26 +143,48 @@ export function summarize(job: Job, sc: BenchScenario | undefined, tr: (x: Text)
     items.push({
       icon: "✎", color: "#9b5de5", decision: true, tag: { kind, extra: `v${cand.version}` },
       text: tr(E(
-        `Wrote ${kind === "skill" ? "its first skill" : `version ${cand.version} of its skill`} for “${ctx(cand.context)}”: ${cand.rationale}`,
-        `Escribió ${kind === "skill" ? "su primera habilidad" : `la versión ${cand.version} de su habilidad`} para «${ctx(cand.context)}»: ${cand.rationale}`,
+        `Built isolated ${kind === "skill" ? "candidate skill" : `v${cand.version} candidate`} for “${ctx(cand.context)}”: ${cand.rationale}`,
+        `Construyó aislada ${kind === "skill" ? "la skill candidata" : `la versión ${cand.version}`} para «${ctx(cand.context)}»: ${cand.rationale}`,
       )),
+    });
+  } else if (s.codeRun) {
+    items.push({
+      icon: "{}", color: "#1c2b33", decision: true, tag: { kind: "code" },
+      text: s.codeRun.prUrl
+        ? tr(E(`Isolated code branch/PR ready for review: ${s.codeRun.prUrl}`, `Rama/PR aislado de código listo para revisión: ${s.codeRun.prUrl}`))
+        : s.codeRun.status === "needs-setup"
+          ? tr(E("Code proposal requires GitHub Actions CI setup (not applied).", "La propuesta de código requiere configurar CI de GitHub Actions (no se aplicó)."))
+          : tr(E(`Isolated code change (${s.codeRun.status}): never applied straight to production.`, `Cambio de código aislado (${s.codeRun.status}): nunca se aplica directo a producción.`)),
     });
   }
 
   if (s.after && s.before) {
     const before = s.before.validation;
     const per = Object.keys({ ...before, ...s.after }).map((c) => `${ctx(c)} ${frac(before[c])} → ${frac(s.after?.[c])}`).join(" · ");
-    items.push({ icon: "✓", color: "#0081fb", text: tr(E(`Exam again with the new skill: ${per}.`, `Examen de nuevo con la habilidad: ${per}.`)) });
+    items.push({
+      icon: "✓", color: "#0081fb",
+      text: tr(E(`Regression thermometer (${exam}): ${per}.`, `Termómetro de regresión (${exam}): ${per}.`)),
+    });
+  } else if (s.before) {
+    const v = sum(s.before.validation);
+    const per = Object.entries(s.before.validation).map(([c, x]) => `${ctx(c)} ${frac(x)}`).join(" · ");
+    items.push({
+      icon: "✓", color: "#0081fb",
+      text: tr(E(`Baseline thermometer: ${frac(v)} (${per}).`, `Termómetro base: ${frac(v)} (${per}).`)),
+    });
   }
 
   if (verdict) {
     const gain = verdict.deltas[verdict.target] ?? 0;
+    const passedNoReg = verdict.pass && verdict.reason === "no-regression";
     items.push({
       icon: "⛨", color: verdict.pass ? "#22b864" : "#c42d12", decision: true,
       text: verdict.pass
-        ? tr(E(`The harness let it through: ${signed(gain)} in “${ctx(verdict.target)}” (it needed +${verdict.needed}) and nothing else got worse.`, `El arnés la dejó pasar: ${signed(gain)} en «${ctx(verdict.target)}» (necesitaba +${verdict.needed}) y nada más empeoró.`))
+        ? passedNoReg
+          ? tr(E(`Regression check passed: ${signed(gain)} in “${ctx(verdict.target)}” and nothing that already worked got worse.`, `Termómetro aprobado: ${signed(gain)} en «${ctx(verdict.target)}» y nada de lo que ya funcionaba empeoró.`))
+          : tr(E(`Regression check passed with gain: ${signed(gain)} in “${ctx(verdict.target)}” and nothing else got worse.`, `Termómetro aprobado con mejora: ${signed(gain)} en «${ctx(verdict.target)}» y nada más empeoró.`))
         : verdict.reason === "regression"
-          ? tr(E("The harness threw it out: it made another situation worse.", "El arnés la descartó: empeoró otra situación."))
+          ? tr(E("The harness threw it out: it broke something that already worked.", "El arnés la descartó: rompió algo que ya funcionaba."))
           : tr(E(`The harness threw it out: ${signed(gain)} in “${ctx(verdict.target)}”, it needed +${verdict.needed}.`, `El arnés la descartó: ${signed(gain)} en «${ctx(verdict.target)}», necesitaba +${verdict.needed}.`)),
     });
   }
@@ -173,22 +211,34 @@ export function summarize(job: Job, sc: BenchScenario | undefined, tr: (x: Text)
     const b = verdict.before[cand.context];
     const a = verdict.after[cand.context];
     headline = tr(E(
-      `It wrote a skill that takes “${target}” from ${frac(b)} to ${frac(a)} without making anything worse. It's waiting for your decision.`,
-      `Escribió una habilidad que sube «${target}» de ${frac(b)} a ${frac(a)} sin empeorar nada. Espera tu decisión.`,
+      `Candidate skill passed the regression check (“${target}”: ${frac(b)} → ${frac(a)}, zero regressions). Waiting for your approval.`,
+      `La skill candidata pasó el termómetro de regresión («${target}»: ${frac(b)} → ${frac(a)}, cero regresiones). Espera tu aprobación.`,
+    ));
+    tone = "wait";
+  } else if (job.phase === "awaiting" && s.codeRun) {
+    headline = tr(E(
+      `Isolated code change “${s.decision?.title ?? "core"}” is waiting for your approval in Its code (no auto-merge).`,
+      `El cambio de código aislado «${s.decision?.title ?? "núcleo"}» espera tu aprobación en Su código (sin auto-merge).`,
     ));
     tone = "wait";
   } else {
     const o = s.outcome;
     const text: Record<string, Text> = {
-      "nothing-to-learn": E("Perfect score: there was nothing to learn, so nothing changed.", "Calificación perfecta: no había nada que aprender, así que no cambió nada."),
-      "planner-failed": E("The skill it wrote couldn't be read. Nothing changed.", "La habilidad que escribió no se pudo leer. No cambió nada."),
-      "harness-rejected": E("It tried a new skill but the harness threw it out. Nothing changed.", "Probó una habilidad nueva pero el arnés la descartó. No cambió nada."),
-      approved: E(`Approved: it now uses v${cand?.version ?? "?"} of its skill for “${target}”.`, `Aprobada: ya usa la v${cand?.version ?? "?"} de su habilidad para «${target}».`),
-      rejected: E("You rejected the skill. Nothing changed.", "Rechazaste la habilidad. No cambió nada."),
+      "nothing-to-incorporate": E("Radar filtered today's trends and voices: nothing worth incorporating right now. Nothing changed.", "El radar filtró las tendencias y voces de hoy: nada amerita incorporarse todavía. No cambió nada."),
+      "no-sources": E("No verifiable sources responded in this cycle. Nothing enters without a source.", "Ninguna fuente verificable respondió en este ciclo. Nada entra sin fuente."),
+      "code-needs-setup": E("Proposed a code change, but GitHub Actions CI is not configured yet. Nothing changed.", "Propuso un cambio de código, pero falta configurar GitHub Actions CI. No cambió nada."),
+      "code-dispatch-failed": E("Could not start the isolated code sandbox. Nothing changed.", "No se pudo arrancar el sandbox aislado de código. No cambió nada."),
+      "nothing-to-learn": E("Nothing to change on this check.", "No había nada que cambiar en esta medición."),
+      "planner-failed": E("The candidate skill couldn't be read. Nothing changed.", "La skill candidata no se pudo leer. No cambió nada."),
+      "harness-rejected": E("The regression thermometer rejected this candidate. Nothing changed.", "El termómetro de regresión descartó esta candidata. No cambió nada."),
+      approved: cand
+        ? E(`Approved: it now uses v${cand.version} of its skill for “${target}”.`, `Aprobada: ya usa la v${cand.version} de su skill para «${target}».`)
+        : E("Approved by you.", "Aprobado por ti."),
+      rejected: E("You rejected the proposal. Nothing changed.", "Rechazaste la propuesta. No cambió nada."),
       "run-budget": E("It reached this cycle's spending cap and stopped cleanly. Nothing changed.", "Llegó al tope de gasto del ciclo y se detuvo limpio. No cambió nada."),
     };
     headline = tr(text[o ?? ""] ?? E("This cycle ended.", "Este ciclo terminó."));
-    tone = o === "approved" || o === "nothing-to-learn" ? "ok" : o === "rejected" ? "neutral" : "bad";
+    tone = o === "approved" || o === "nothing-to-learn" || o === "nothing-to-incorporate" ? "ok" : o === "rejected" ? "neutral" : "bad";
   }
   return { headline, tone, items, cost };
 }
@@ -230,15 +280,60 @@ export function Tldr({ job, sc, compact }: { job: Job; sc: BenchScenario | undef
 /* ---------------------------------------------------------------- what you approve */
 
 /** `job` may come translated for reading; `raw` is the same cycle as the agent wrote it, so you can see the original. */
-export function Approval({ job, raw, sc, onDecide }: { job: Job; raw?: Job; sc: BenchScenario | undefined; onDecide: (skillId: string, d: "approved" | "rejected") => Promise<void> }) {
+export function Approval({ job, raw, sc, onDecide, go }: { job: Job; raw?: Job; sc: BenchScenario | undefined; onDecide: (skillId: string, d: "approved" | "rejected") => Promise<void>; go?: (t: Tab) => void }) {
   const t = useT();
   const [busy, setBusy] = useState<"approved" | "rejected" | null>(null);
   const cand = job.state.candidate;
   const verdict = job.state.verdict;
-  if (job.phase !== "awaiting" || !cand || !verdict) return null;
+  const codeRun = job.state.codeRun;
+  const dec = job.state.decision;
+  if (job.phase !== "awaiting") return null;
+
+  // Isolated code change awaiting human approval (never auto-merged)
+  if (!cand && codeRun) {
+    return (
+      <div className="approve" id="aprobar">
+        <div className="approve-h">
+          <ChangeTag kind="code" />
+          <h2 className="h3">{t(E("Code change awaiting your approval", "Cambio de código esperando tu aprobación"))}</h2>
+        </div>
+        <p>
+          {t(E(
+            `This cycle proposed an isolated code change (“${dec?.title ?? "core"}”). It runs in a sandbox branch/PR and will never activate or merge without your explicit approval.`,
+            `Este ciclo propuso un cambio de código aislado («${dec?.title ?? "núcleo"}»). Corre en una rama/PR de sandbox y nunca se activa ni fusiona sin tu aprobación explícita.`,
+          ))}
+        </p>
+        {dec?.source && (
+          <p className="small">
+            <b>{t(E("Cited source", "Fuente citada"))}:</b>{" "}
+            <a href={dec.source.url} target="_blank" rel="noreferrer">{dec.source.title}</a>{" "}
+            <span className="muted">({dec.source.source}{dec.source.author ? ` · ${dec.source.author}` : ""})</span>
+          </p>
+        )}
+        {dec?.expectedGain && <p className="small"><b>{t(E("Expected improvement", "Mejora esperada"))}:</b> {dec.expectedGain}</p>}
+        {dec?.measurementPlan && <p className="small"><b>{t(E("Regression measurement", "Medición de regresión"))}:</b> {dec.measurementPlan}</p>}
+        {codeRun.prUrl && (
+          <p className="small">
+            <b>PR:</b> <a href={codeRun.prUrl} target="_blank" rel="noreferrer">{codeRun.prUrl}</a>
+          </p>
+        )}
+        <div className="approve-btns">
+          {go && (
+            <button type="button" className="btn" onClick={() => go("evolve")}>
+              {t(E("Review and approve in Its code", "Revisar y aprobar en Su código"))} →
+            </button>
+          )}
+          <p className="fine">{t(E("Status", "Estado"))}: {codeRun.status}{codeRun.branch ? ` · ${codeRun.branch}` : ""}</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!cand || !verdict) return null;
   const ctx = (id: string) => sc?.contexts.find((c) => c.id === id)?.name ?? id;
   const kind = skillKind(cand);
   const exam = sc?.title ?? job.scenario;
+  const source = cand.source ?? dec?.source;
   const decide = async (d: "approved" | "rejected") => {
     setBusy(d);
     try { await onDecide(cand.id, d); } finally { setBusy(null); }
@@ -248,21 +343,30 @@ export function Approval({ job, raw, sc, onDecide }: { job: Job; raw?: Job; sc: 
     <div className="approve" id="aprobar">
       <div className="approve-h">
         <ChangeTag kind={kind} extra={`v${cand.version}`} />
-        <h2 className="h3">{t(E("What you're approving", "Lo que estás aprobando"))}</h2>
+        <h2 className="h3">{t(E("6. Human approval · What you're approving", "6. Aprobación humana · Lo que estás aprobando"))}</h2>
       </div>
       <p>
         {t(E(
-          `If you approve, Agentztein will read the instructions below every time it answers ${exam} in the situation “${ctx(cand.context)}”.`,
-          `Si apruebas, Agentztein leerá las instrucciones de abajo cada vez que conteste ${exam} en la situación «${ctx(cand.context)}».`,
+          `If you approve, Agentztein will read the instructions below every time it handles ${exam} in “${ctx(cand.context)}”.`,
+          `Si apruebas, Agentztein leerá las instrucciones de abajo cada vez que atienda ${exam} en «${ctx(cand.context)}».`,
         ))}{" "}
         {kind === "skill-update"
           ? t(E(`It replaces v${cand.version - 1}, which stays saved.`, `Reemplaza a la v${cand.version - 1}, que queda guardada.`))
           : t(E("It's its first skill for that situation.", "Es su primera habilidad para esa situación."))}{" "}
-        {t(E("It doesn't change its code or Meta's models, and you can retire it whenever you want.", "No cambia su código ni los modelos de Meta, y puedes retirarla cuando quieras."))}
+        {t(E("Nothing activates without you, and you can retire it whenever you want.", "Nada se activa sin ti, y puedes retirarla cuando quieras."))}
       </p>
 
+      {source && (
+        <p className="small">
+          <b>{t(E("Cited source", "Fuente citada"))}:</b>{" "}
+          <a href={source.url} target="_blank" rel="noreferrer">{source.title}</a>{" "}
+          <span className="muted">({source.source}{source.author ? ` · ${source.author}` : ""})</span>
+        </p>
+      )}
+      {dec?.expectedGain && <p className="small"><b>{t(E("Expected improvement", "Mejora esperada"))}:</b> {dec.expectedGain}</p>}
+
       <div className="evidence">
-        <p className="small"><b>{t(E("The evidence", "La evidencia"))}</b> · {t(E("validation exam, answers hidden from the model", "examen de validación, respuestas ocultas al modelo"))}</p>
+        <p className="small"><b>{t(E("5. Regression thermometer", "5. Termómetro de regresión"))}</b> · {t(E("before / after on hidden validation answers", "antes / después con respuestas ocultas de validación"))}{typeof verdict.measurementCost === "number" ? ` · ${fmt(verdict.measurementCost)}` : ""}</p>
         <table>
           <thead>
             <tr><th>{t(E("Situation", "Situación"))}</th><th>{t(E("Before", "Antes"))}</th><th>{t(E("With it", "Con ella"))}</th><th>{t(E("Change", "Cambio"))}</th></tr>
@@ -281,10 +385,14 @@ export function Approval({ job, raw, sc, onDecide }: { job: Job; raw?: Job; sc: 
             })}
           </tbody>
         </table>
-        <p className="fine">{t(E(
-          `Harness rule: at least +${verdict.needed} in its target and no other situation down by more than 1. It passed.`,
-          `Regla del arnés: al menos +${verdict.needed} en su objetivo y ninguna otra situación baja más de 1. La pasó.`,
-        ))}</p>
+        <p className="fine">
+          {verdict.reason === "no-regression"
+            ? t(E("Regression thermometer passed: nothing that already worked got worse (0 regressions).", "Termómetro de regresión aprobado: nada de lo que ya funcionaba empeoró (0 regresiones)."))
+            : t(E(
+              `Regression thermometer passed with improvement (+${verdict.deltas[verdict.target] ?? 0} in target) and zero regressions.`,
+              `Termómetro de regresión aprobado con mejora (+${verdict.deltas[verdict.target] ?? 0} en su objetivo) y cero regresiones.`,
+            ))}
+        </p>
       </div>
 
       <div>
@@ -326,7 +434,13 @@ function group(trace: TraceEntry[]): Group[] {
   }
   return out;
 }
-const DECISION = (e: TraceEntry) => (e.tool === "director" && e.note !== "handed-over") || e.tool === "planner" || e.tool === "harness" || (e.tool === "human" && e.note === "waiting");
+const DECISION = (e: TraceEntry) =>
+  e.tool === "filter" ||
+  (e.tool === "director" && e.note !== "handed-over") ||
+  e.tool === "planner" ||
+  e.tool === "code" ||
+  e.tool === "harness" ||
+  (e.tool === "human" && e.note === "waiting");
 
 function Thinking({ job, sc, memories }: { job: Job; sc: BenchScenario | undefined; memories: Memory[] }) {
   const t = useT();
@@ -340,8 +454,53 @@ function Thinking({ job, sc, memories }: { job: Job; sc: BenchScenario | undefin
   const detail = (g: Group) => {
     const e = g.e;
     switch (e.tool) {
+      case "radar":
+        return s.observed ? (
+          <div className="th-detail">
+            <p className="fine">{s.observed.sources.map((x) => `${x.id}: ${x.count}${x.ok ? "" : " (off)"}`).join(" · ")}</p>
+            {s.observed.items.length > 0 && (
+              <ul className="th-mem">
+                {s.observed.items.slice(0, 6).map((it) => (
+                  <li key={it.id}>
+                    <span className="pill">{it.source}</span>{" "}
+                    <a href={it.url} target="_blank" rel="noreferrer">{it.title}</a>
+                    {it.author ? <span className="muted"> · {it.author}</span> : null}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        ) : null;
+      case "filter":
+        return s.filtered ? (
+          <div className="th-detail">
+            <p><b>{t(E("Incorporate", "Incorporar"))}:</b> {s.filtered.incorporate.length} · <b>{t(E("Watch", "Vigilar"))}:</b> {s.filtered.watch.length} · <b>{t(E("Skip", "Descartar"))}:</b> {s.filtered.skip.length}</p>
+            <ul className="th-mem">
+              {[...s.filtered.incorporate, ...s.filtered.watch.slice(0, 3), ...s.filtered.skip.slice(0, 2)].slice(0, 8).map((f) => (
+                <li key={f.id}>
+                  <span className="pill">{f.classification === "incorporate" ? t(E("incorporate", "incorporar")) : f.classification === "watch" ? t(E("watch", "vigilar")) : t(E("skip", "descartar"))}</span>{" "}
+                  <a href={f.url} target="_blank" rel="noreferrer">{f.title}</a> — {f.why}
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : null;
       case "director":
-        if (e.note === "handed-over" || !s.plan) return null;
+        if (e.note === "handed-over") return null;
+        if (s.decision) {
+          const d = s.decision;
+          return (
+            <div className="th-detail">
+              <p className="th-prop"><ChangeTag kind={d.kind === "code" ? "code" : "skill"} /> <b>{d.title}</b></p>
+              <p><b>{t(E("Cited source", "Fuente citada"))}:</b> <a href={d.source.url} target="_blank" rel="noreferrer">{d.source.title}</a> <span className="muted">({d.source.source})</span></p>
+              <p><b>{t(E("Expected gain", "Mejora esperada"))}:</b> {d.expectedGain}</p>
+              <p><b>{t(E("Measurement plan", "Cómo se medirá"))}:</b> {d.measurementPlan}</p>
+              {d.why && <p><b>{t(E("Reasoning", "Razonamiento"))}:</b> {d.why}</p>}
+              {d.fixes.length > 0 && <p className="fine">{t(E(`Server guards applied: ${d.fixes.join(", ")}`, `Ajustes del servidor: ${d.fixes.join(", ")}`))}</p>}
+            </div>
+          );
+        }
+        if (!s.plan) return null;
         return (
           <div className="th-detail">
             <p><b>{t(E("Its reasoning", "Su razonamiento"))}:</b> {s.plan.why}</p>
@@ -357,6 +516,14 @@ function Thinking({ job, sc, memories }: { job: Job; sc: BenchScenario | undefin
             ))}
           </div>
         );
+      case "code":
+        return s.codeRun ? (
+          <div className="th-detail">
+            <p><b>{t(E("Status", "Estado"))}:</b> {s.codeRun.status}{s.codeRun.branch ? ` · ${s.codeRun.branch}` : ""}</p>
+            {s.codeRun.prUrl && <p><a href={s.codeRun.prUrl} target="_blank" rel="noreferrer">{s.codeRun.prUrl}</a></p>}
+            {s.codeRun.missing?.length ? <p className="fine">{t(E("Missing setup", "Falta configurar"))}: {s.codeRun.missing.join(", ")}</p> : null}
+          </div>
+        ) : null;
       case "memory": {
         const ids = e.ids ?? [];
         if (!ids.length) return <div className="th-detail"><p className="fine">{t(E("(this cycle only recorded how many it recalled)", "(este ciclo solo guardó cuántas recordó)"))}</p></div>;
@@ -379,7 +546,7 @@ function Thinking({ job, sc, memories }: { job: Job; sc: BenchScenario | undefin
           </div>
         ) : null;
       case "grader": {
-        const scores = e.phase === "validate" ? s.after : s.before?.validation;
+        const scores = e.phase === "validate" || e.phase === "measure" ? (s.after ?? s.before?.validation) : s.before?.validation;
         if (!scores) return null;
         return <div className="th-detail"><p>{Object.entries(scores).map(([c, x]) => `${ctx(c)}: ${frac(x)}`).join(" · ")}</p></div>;
       }
@@ -407,7 +574,7 @@ function Thinking({ job, sc, memories }: { job: Job; sc: BenchScenario | undefin
       case "harness":
         return s.verdict ? (
           <div className="th-detail">
-            <p>{Object.entries(s.verdict.deltas).map(([c, d]) => `${ctx(c)} ${signed(d)}`).join(" · ")} · {t(E(`needed +${s.verdict.needed} in its target`, `necesitaba +${s.verdict.needed} en su objetivo`))}</p>
+            <p>{Object.entries(s.verdict.deltas).map(([c, d]) => `${ctx(c)} ${signed(d)}`).join(" · ")} · {s.verdict.reason}</p>
           </div>
         ) : null;
       case "human":
@@ -426,7 +593,7 @@ function Thinking({ job, sc, memories }: { job: Job; sc: BenchScenario | undefin
           const tl = toolOf(g.e.tool);
           const d = detail(g);
           const dec = DECISION(g.e);
-          const bad = g.e.tool === "harness" && g.e.note !== "improves";
+          const bad = g.e.tool === "harness" && g.e.note !== "improves" && g.e.note !== "no-regression";
           const head = (
             <>
               <span className="ico" aria-hidden="true">{tl.icon}</span>
@@ -533,8 +700,8 @@ function Changes({ jobs, skills, runs, bench, go }: { jobs: Job[]; skills: Skill
     rejected: [E("rejected", "rechazada"), "bad"], retired: [E("retired", "retirada"), "neutral"],
   };
   const RUN_ST: Record<string, [Text, Tone]> = {
-    queued: [E("queued", "en cola"), "live"], building: [E("building", "construyendo"), "live"], passed: [E("adopted", "adoptado"), "ok"],
-    rejected: [E("rejected by the judge", "rechazado por el juez"), "bad"], failed: [E("failed", "falló"), "bad"],
+    queued: [E("queued", "en cola"), "live"], building: [E("building", "construyendo"), "live"], passed: [E("waiting for you", "te espera"), "wait"],
+    rejected: [E("rejected by regression", "rechazado por regresión"), "bad"], failed: [E("failed", "falló"), "bad"],
   };
   const rows: Row[] = [];
   for (const k of skills.slice(0, 30)) {
@@ -543,7 +710,12 @@ function Changes({ jobs, skills, runs, bench, go }: { jobs: Job[]; skills: Skill
     rows.push({ at: k.createdAt, kind: skillKind(k), extra: `v${k.version}`, title: `${title(k.scenario)} · ${sc?.contexts.find((c) => c.id === k.context)?.name ?? k.context}`, status: t(st), tone, to: "agent" });
   }
   for (const r of runs.slice(0, 10)) {
-    const [st, tone] = RUN_ST[r.status] ?? [E(r.status, r.status), "neutral"];
+    const [st, tone]: [Text, Tone] =
+      r.status === "passed" && r.approval === "approved"
+        ? [E("approved", "aprobado"), "ok"]
+        : r.status === "passed" && r.approval === "rejected"
+          ? [E("rejected by you", "rechazado por ti"), "neutral"]
+          : (RUN_ST[r.status] ?? [E(r.status, r.status), "neutral"]);
     rows.push({ at: r.createdAt, kind: "code", title: r.proposal.title, status: t(st), tone, to: "evolve" });
   }
   for (const j of jobs.slice(0, 12)) {
@@ -554,7 +726,7 @@ function Changes({ jobs, skills, runs, bench, go }: { jobs: Job[]; skills: Skill
   return (
     <div className="changes">
       <h2 className="h3">{t(E("Every change it has proposed", "Todos los cambios que ha propuesto"))}</h2>
-      <p className="muted small">{t(E("Each one says what kind of change it is. Skills are text it reads; code changes rewrite its core; new tools are only proposals.", "Cada uno dice qué tipo de cambio es. Las habilidades son texto que lee; los cambios de código reescriben su núcleo; las herramientas nuevas solo son propuestas."))}</p>
+      <p className="muted small">{t(E("Each one says what kind of change it is. Skills are text it reads; code changes live in an isolated branch/PR; nothing activates without you.", "Cada uno dice qué tipo de cambio es. Las habilidades son texto que lee; los cambios de código viven en rama/PR aislado; nada se activa sin ti."))}</p>
       <ul className="ch-list">
         {rows.slice(0, 14).map((r, i) => (
           <li key={i}>
@@ -619,7 +791,7 @@ export function Process({ client, go, lang }: { client: Api; go: (t: Tab) => voi
           {mode === "process" && !running && a?.key && (
             <button type="button" className="btn small" onClick={() => void start()} disabled={busy}>
               {busy && <span className="spin light" aria-hidden="true" />}
-              {t(E(`Let it improve itself (cap $${savedCap().toFixed(2)})`, `Que se mejore solo (tope $${savedCap().toFixed(2)})`))}
+              {t(E(`Run radar-first cycle (cap $${savedCap().toFixed(2)})`, `Correr ciclo radar-first (tope $${savedCap().toFixed(2)})`))}
             </button>
           )}
         </div>
@@ -633,7 +805,7 @@ export function Process({ client, go, lang }: { client: Api; go: (t: Tab) => voi
         <p className="muted">{live.failed ? t(E("Couldn't load the lab.", "No se pudo cargar el laboratorio.")) : "…"}</p>
       ) : !job ? (
         <div className="empty">
-          <p>{t(E("No cycles yet. Start one and you'll see here, step by step, what it thinks and decides.", "Aún no hay ciclos. Inicia uno y aquí verás, paso a paso, qué piensa y qué decide."))}</p>
+          <p>{t(E("No cycles yet. Start one and you'll see here, step by step, what it observes, filters, decides and measures.", "Aún no hay ciclos. Inicia uno y aquí verás, paso a paso, qué observa, filtra, decide y mide."))}</p>
           {!a.key && <button type="button" className="btn small" onClick={() => go("brain")}>{t(E("Connect your Meta key first", "Primero conecta tu llave de Meta"))}</button>}
         </div>
       ) : (
@@ -641,11 +813,11 @@ export function Process({ client, go, lang }: { client: Api; go: (t: Tab) => voi
           {jobs.length > 1 && (
             <ul className="runs-list" aria-label={t(E("Cycles", "Corridas"))}>
               {jobs.slice(0, 12).map((r, i) => {
-                const st = isRunning(r) ? "live" : r.phase === "awaiting" ? "wait" : r.state.outcome === "approved" || r.state.outcome === "nothing-to-learn" ? "ok" : "bad";
+                const st = isRunning(r) ? "live" : r.phase === "awaiting" ? "wait" : r.state.outcome === "approved" || r.state.outcome === "nothing-to-learn" || r.state.outcome === "nothing-to-incorporate" ? "ok" : "bad";
                 return (
                   <li key={r.id}>
                     <button type="button" aria-pressed={job.id === r.id} onClick={() => setPicked(r.id)} className={st}>
-                      <b>#{jobs.length - i} · {a.bench.find((b) => b.id === r.scenario)?.title ?? r.scenario}</b>
+                      <b>#{jobs.length - i} · {r.state.decision?.title ?? a.bench.find((b) => b.id === r.scenario)?.title ?? r.scenario}</b>
                       <small>{new Date(r.createdAt).toLocaleString(lang === "es" ? "es-MX" : "en-US", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })} · ${Number(r.state.cost ?? 0).toFixed(3)}</small>
                       <em>{st === "live" ? t(E("running", "en curso")) : st === "wait" ? t(E("waiting for you", "te espera")) : summarize(r, a.bench.find((b) => b.id === r.scenario), t).headline.split(/[.:]/)[0]}</em>
                     </button>
@@ -657,7 +829,7 @@ export function Process({ client, go, lang }: { client: Api; go: (t: Tab) => voi
           <div className="proc-grid">
             <div className="proc-main">
               <Tldr job={view ?? job} sc={sc} />
-              <Approval job={view ?? job} raw={job} sc={sc} onDecide={decide} />
+              <Approval job={view ?? job} raw={job} sc={sc} onDecide={decide} go={go} />
               <Thinking job={view ?? job} sc={sc} memories={memories} />
             </div>
             <MindPanel job={view ?? job} memories={memories} skills={a.skills} />

@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { BenchResult } from "../../scripts/evolve/bench.js";
+import { judgeRegression } from "../../api/_lib/core-rules.js";
 import { classify, decide, judge, maxDrop, minGain, report, scanDir, scanFile } from "../../scripts/evolve/gate.js";
 
 const bench = (scores: Record<string, [number, number]>, extra: Partial<BenchResult> = {}): BenchResult => {
@@ -82,7 +83,7 @@ describe("the verdict", () => {
     expect(judge(base, broken).reason).toBe("broken");
   });
 
-  it("merges only an agent PR that touches only the core and improves", () => {
+  it("never auto-merges: passing agent PRs always wait for human approval", () => {
     const core = ["packages/agent-core/src/index.js"];
     const improves = { pass: true, reason: "improves" as const, gain: 9, needed: 8, drops: [] };
     const noGain = { ...improves, pass: false, reason: "no-gain" as const, gain: 1 };
@@ -90,18 +91,25 @@ describe("the verdict", () => {
     expect(decide({ files: core, problems: ["src/index.js: uses fetch"], verdict: improves, agentPr: true }).decision).toBe("reject");
     expect(decide({ files: core, problems: [], verdict: null, agentPr: true }).decision).toBe("human");
     expect(decide({ files: core, problems: [], verdict: { ...improves, pass: false, reason: "regression" }, agentPr: true }).decision).toBe("reject");
-    expect(decide({ files: core, problems: [], verdict: improves, agentPr: true }).decision).toBe("merge");
+    expect(decide({ files: core, problems: [], verdict: improves, agentPr: true }).decision).toBe("human");
     expect(decide({ files: [...core, "api/agent.js"], problems: [], verdict: improves, agentPr: true }).decision).toBe("human");
     expect(decide({ files: core, problems: [], verdict: improves, agentPr: false }).decision).toBe("human");
     expect(decide({ files: core, problems: [], verdict: noGain, agentPr: true }).decision).toBe("human");
   });
 
-  it("writes a PR comment the app can read back", () => {
+  it("judges regression thermometer: allows no-regression and improves, rejects drops and errors", () => {
+    const base = bench({ a: [50, 90], b: [60, 90] });
+    expect(judgeRegression(base, bench({ a: [50, 90], b: [60, 90] }))).toMatchObject({ pass: true, reason: "no-regression" });
+    expect(judgeRegression(base, bench({ a: [55, 90], b: [60, 90] }))).toMatchObject({ pass: true, reason: "improves" });
+    expect(judgeRegression(base, bench({ a: [60, 90], b: [50, 90] }))).toMatchObject({ pass: false, reason: "regression" });
+  });
+
+  it("writes a PR comment asking for human approval", () => {
     const base = bench({ a: [50, 90], b: [60, 90] });
     const head = bench({ a: [62, 90], b: [61, 90] }, { core: { dir: "y", version: "core@2", strategy: "votes" } });
     const verdict = judge(base, head);
-    const text = report({ decision: "merge", reasons: ["ok"], base, head, verdict });
-    expect(text.startsWith("<!-- agent-gate -->\n### ✅")).toBe(true);
+    const text = report({ decision: "human", reasons: ["ok"], base, head, verdict });
+    expect(text.startsWith("<!-- agent-gate -->\n### 🟡")).toBe(true);
     expect(text).toContain("| **Total** | **110/180** (61.1%) | **123/180** (68.3%) | **+13** |");
     expect(text).toContain("seed `7`");
   });

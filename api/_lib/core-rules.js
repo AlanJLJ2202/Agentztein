@@ -101,7 +101,7 @@ export const maxDrop = (total) => Math.max(1, Math.ceil(total * 0.03));
 /**
  * @typedef {{ correct: number, total: number, error?: string | null }} ScenarioScore
  * @typedef {{ correct: number, total: number, scenarios: Record<string, ScenarioScore> }} ExamScore
- * @typedef {{ pass: boolean, reason: "improves" | "no-gain" | "regression" | "broken", gain: number, needed: number, drops: { scenario: string, drop: number, allowed: number }[] }} Verdict
+ * @typedef {{ pass: boolean, reason: "improves" | "no-regression" | "no-gain" | "regression" | "broken", gain: number, needed: number, drops: { scenario: string, drop: number, allowed: number }[] }} Verdict
  */
 
 /** @param {ExamScore} base @param {ExamScore} head @returns {Verdict} */
@@ -116,4 +116,21 @@ export function judge(base, head) {
   if (drops.length) return { pass: false, reason: "regression", gain, needed, drops };
   if (gain < needed) return { pass: false, reason: "no-gain", gain, needed, drops };
   return { pass: true, reason: "improves", gain, needed, drops };
+}
+
+/**
+ * Regression thermometer verdict for code changes: rejects broken runs or any scenario regression beyond maxDrop,
+ * and allows improvements or steady scores ("no-regression") to proceed to mandatory human approval.
+ * @param {ExamScore} base @param {ExamScore} head @returns {Verdict}
+ */
+export function judgeRegression(base, head) {
+  const gain = head.correct - base.correct;
+  const needed = 0;
+  const drops = Object.entries(base.scenarios)
+    .map(([id, b]) => ({ scenario: id, drop: b.correct - (head.scenarios[id]?.correct ?? 0), allowed: maxDrop(b.total) }))
+    .filter((d) => d.drop > d.allowed);
+  const broken = Object.values(head.scenarios).some((s) => s.error) && !Object.values(base.scenarios).some((s) => s.error);
+  if (broken) return { pass: false, reason: "broken", gain, needed, drops };
+  if (drops.length || gain < -maxDrop(base.total)) return { pass: false, reason: "regression", gain, needed, drops };
+  return { pass: true, reason: gain >= minGain(base.total) ? "improves" : "no-regression", gain, needed, drops };
 }

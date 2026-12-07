@@ -144,10 +144,11 @@ async function admit(pool, userId) {
 
 /**
  * Creates the run and starts the workflow. If GitHub refuses, the run is marked failed and the error goes up.
+ * Exported so the unified radar-first loop (api/agent.js Phase 4) can dispatch isolated code incorporations.
  * @param {Request} request @param {import("pg").Pool} pool @param {string} userId
- * @param {{ proposal: Record<string, string>, builder: string, maxUsd: number }} o
+ * @param {{ proposal: Record<string, unknown>, builder: string, maxUsd: number }} o
  */
-async function startRun(request, pool, userId, o) {
+export async function startCodeRun(request, pool, userId, o) {
   const cfg = githubConfig();
   if (!cfg) throw new HttpError(503, "GitHub is not connected", { reason: "not-configured" });
   const base = await activeCore(pool, userId);
@@ -175,6 +176,50 @@ export const POST = handle(async (request) => {
   const body = await readJson(request);
   const pool = db();
   const builder = typeof body.builder === "string" && BUILDERS.includes(body.builder) ? body.builder : "muse-code";
+
+  if (body.op === "decide") {
+    const coreId = typeof body.coreId === "string" && /^[0-9a-f-]{36}$/i.test(body.coreId) ? body.coreId : "";
+    const decision = body.decision === "approved" || body.decision === "rejected" ? body.decision : null;
+    if (!coreId || !decision) throw new HttpError(400, "Send the core version and your decision");
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      const { rows } = await client.query(
+        "SELECT * FROM app.agent_cores WHERE id = $1 AND user_id = $2 AND status = 'candidate' FOR UPDATE",
+        [coreId, user.id],
+      );
+      const c = rows[0];
+      if (!c) throw new HttpError(404, "That core version isn't waiting for approval");
+      if (decision === "approved" && !c.verdict?.pass) throw new HttpError(409, "Only versions that passed the regression check can be approved");
+      if (decision === "approved") {
+        await client.query("UPDATE app.agent_cores SET status = 'retired', decided_at = now() WHERE user_id = $1 AND status = 'active'", [user.id]);
+      }
+      await client.query(
+        "UPDATE app.agent_cores SET status = $2, decided_at = now() WHERE id = $1",
+        [coreId, decision === "approved" ? "active" : "rejected"],
+      );
+      if (c.run_id) {
+        const { rows: runs } = await client.query(
+          "UPDATE app.evolve_runs SET detail = detail || $2::jsonb, updated_at = now() WHERE id = $1 AND user_id = $3 RETURNING proposal",
+          [c.run_id, JSON.stringify({ stage: "done", approval: decision }), user.id],
+        );
+        const jobId = typeof runs[0]?.proposal?.jobId === "string" ? runs[0].proposal.jobId : null;
+        if (jobId) {
+          await client.query(
+            "UPDATE app.agent_jobs SET phase = 'done', state = state || $2::jsonb, updated_at = now() WHERE id = $1 AND user_id = $3",
+            [jobId, JSON.stringify({ outcome: decision }), user.id],
+          );
+        }
+      }
+      await client.query("COMMIT");
+    } catch (err) {
+      await client.query("ROLLBACK");
+      throw err;
+    } finally {
+      client.release();
+    }
+    return json(await stateOf(pool, user.id));
+  }
 
   if (body.op === "activate") {
     const coreId = body.coreId === null ? null : typeof body.coreId === "string" ? body.coreId : undefined;
@@ -206,7 +251,7 @@ export const POST = handle(async (request) => {
     if (title.length < 5) throw new HttpError(400, "Give the change a title");
     await keyOf(pool, user.id); // the run will use the user's key: make sure there is one
     const { maxUsd } = await admit(pool, user.id);
-    const run = await startRun(request, pool, user.id, { proposal: { title, hypothesis: idea, plan: "", source: "idea de la persona", by: "person" }, builder, maxUsd });
+    const run = await startCodeRun(request, pool, user.id, { proposal: { title, hypothesis: idea, plan: "", source: "idea de la persona", by: "person" }, builder, maxUsd });
     return json({ run });
   }
 
@@ -246,7 +291,7 @@ export const POST = handle(async (request) => {
     });
     const run = await harnessed(pool, user.id, k, { kind: "evolve", model, effort: null, system: EVOLVE_SYSTEM, prompt });
     const proposal = parseEvolveProposal(run.text);
-    const started = await startRun(request, pool, user.id, { proposal: { ...proposal, by: model }, builder, maxUsd: Math.max(0.2, maxUsd - run.cost) });
+    const started = await startCodeRun(request, pool, user.id, { proposal: { ...proposal, by: model }, builder, maxUsd: Math.max(0.2, maxUsd - run.cost) });
     return json({ run: started, proposal, cost: run.cost, model });
   }
 

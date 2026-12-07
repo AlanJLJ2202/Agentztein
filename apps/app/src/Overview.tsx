@@ -41,7 +41,7 @@ const frac = (s?: Scores) => {
   const x = sum(s);
   return x ? `${x.c}/${x.t}` : "—";
 };
-const RUNNING = new Set(["dream", "plan", "baseline", "propose", "validate"]);
+const RUNNING = new Set(["dream", "observe", "filter", "decide", "build", "measure", "plan", "baseline", "propose", "validate"]);
 const isRunning = (j: Job) => RUNNING.has(j.phase) && !j.state.error;
 
 function ago(iso: string | null, lang: Lang) {
@@ -91,75 +91,80 @@ function statusOf(lab: Lab): Status {
     const say =
       j.phase === "dream"
         ? E("I'm dreaming: rereading my last cycles and keeping only the lessons…", "Estoy soñando: releo mis últimos ciclos y me quedo solo con las lecciones…")
-        : j.phase === "plan"
-        ? E("You let me decide: I'm choosing what to practice and with which model…", "Me dejaste decidir: estoy eligiendo qué practicar y con qué modelo…")
-        : j.phase === "baseline"
-        ? E("I'm taking the exam to see where I stand…", "Estoy presentando el examen para ver dónde estoy…")
-        : j.phase === "propose"
-          ? E(`I'm studying my ${j.state.mistakes.length} mistakes and writing myself a skill…`, `Estoy estudiando mis ${j.state.mistakes.length} errores y escribiéndome una habilidad…`)
-          : E("I'm testing the new skill: does my score go up without breaking anything?", "Estoy probando la habilidad nueva: ¿sube mi calificación sin romper nada?");
+        : j.phase === "observe"
+        ? E("1. Observing Hacker News, GitHub Trending, arXiv, Hugging Face and curated AI voices…", "1. Observando Hacker News, GitHub Trending, arXiv, Hugging Face y voces curadas de IA…")
+        : j.phase === "filter"
+        ? E("2. Filtering findings into incorporate / watch / skip with verifiable sources…", "2. Filtrando hallazgos en incorporar / vigilar / descartar con fuente verificable…")
+        : j.phase === "decide"
+        ? E("3. Deciding ONE incorporation (skill or code) and how to measure regressions…", "3. Decidiendo UNA incorporación (skill o código) y cómo medir regresión…")
+        : j.phase === "build"
+        ? E("4. Building the proposal in isolation (never straight to production)…", "4. Construyendo la propuesta aislada (nunca directo a producción)…")
+        : j.phase === "measure"
+        ? E("5. Running the regression thermometer (before vs after) to ensure nothing broke…", "5. Corriendo el termómetro de regresión (antes vs después) para comprobar que nada empeoró…")
+        : E("Working through the cycle…", "Avanzando en el ciclo…");
     return { mood: "think", screen: "test", say, to: "lab", cta: E("Watch it work", "Verlo trabajar") };
   }
   if (j?.phase === "awaiting") {
     const c = j.state.candidate;
     const b = pct(j.state.before?.validation), a = pct(j.state.after);
+    if (j.state.codeRun) {
+      return {
+        mood: "alert", screen: "alert", to: "evolve",
+        say: E("An isolated code change is ready and waiting for your approval.", "Un cambio de código aislado está listo y espera tu aprobación."),
+        cta: E("Review code change", "Revisar cambio de código"),
+      };
+    }
     return {
-      mood: "alert", screen: "alert", to: "agent",
+      mood: "alert", screen: "alert", to: "lab",
       say: c && b !== null && a !== null
-        ? E(`I wrote v${c.version} for “${ctxName(lab, c.scenario, c.context)}”: ${b.toFixed(0)}% → ${a.toFixed(0)}%. Do you approve it?`, `Escribí la v${c.version} para «${ctxName(lab, c.scenario, c.context)}»: ${b.toFixed(0)}% → ${a.toFixed(0)}%. ¿La apruebas?`)
-        : E("A new skill is waiting for your decision.", "Una habilidad nueva espera tu decisión."),
-      cta: E("Review the skill", "Revisar la habilidad"),
+        ? E(`Built v${c.version} for “${ctxName(lab, c.scenario, c.context)}” (regression check ${b.toFixed(0)}% → ${a.toFixed(0)}%). Do you approve it?`, `Construí la v${c.version} para «${ctxName(lab, c.scenario, c.context)}» (regresión ${b.toFixed(0)}% → ${a.toFixed(0)}%). ¿La apruebas?`)
+        : E("One incorporation passed regression checks and awaits your approval.", "Una incorporación pasó el termómetro de regresión y espera tu aprobación."),
+      cta: E("Review & decide", "Revisar y decidir"),
     };
   }
   if (j?.state.error || j?.state.outcome === "planner-failed")
     return {
-      mood: "alert", screen: "sync", to: "agent",
+      mood: "alert", screen: "sync", to: "lab",
       say: E("My last cycle got stuck. Look at what happened and try again.", "Mi último ciclo se atoró. Revisa qué pasó e inténtalo de nuevo."),
       cta: E("See what happened", "Ver qué pasó"),
     };
   if (j?.state.outcome === "approved") {
     const c = j.state.candidate;
     return {
-      mood: "happy", screen: "ok", to: "agent",
+      mood: "happy", screen: "ok", to: "lab",
       say: c
-        ? E(`v${c.version} for “${ctxName(lab, c.scenario, c.context)}” is active. I know a bit more than yesterday.`, `La v${c.version} para «${ctxName(lab, c.scenario, c.context)}» ya está activa. Sé un poco más que ayer.`)
-        : E("My last skill is active.", "Mi última habilidad ya está activa."),
+        ? E(`v${c.version} for “${ctxName(lab, c.scenario, c.context)}” is active. Nothing switched on without your approval.`, `La v${c.version} para «${ctxName(lab, c.scenario, c.context)}» ya está activa. Nada se encendió sin tu aprobación.`)
+        : E("My last incorporation is active.", "Mi última incorporación ya está activa."),
       cta: E("Run another cycle", "Correr otro ciclo"),
     };
   }
   if (j?.state.outcome === "harness-rejected")
     return {
-      mood: "idle", screen: "sync", to: "agent",
-      say: E("My last try didn't improve, so the harness threw it out. Better that than getting worse.", "Mi último intento no mejoró y el arnés lo descartó. Mejor eso que empeorar."),
-      cta: E("Try another cycle", "Intentar otro ciclo"),
+      mood: "idle", screen: "sync", to: "lab",
+      say: E("My last try regressed something that worked, so the harness threw it out.", "Mi último intento empeoró algo que ya funcionaba y el arnés lo descartó."),
+      cta: E("Run another cycle", "Correr otro ciclo"),
     };
-  if (j?.state.outcome === "nothing-to-learn")
+  if (j?.state.outcome === "nothing-to-incorporate" || j?.state.outcome === "nothing-to-learn")
     return {
-      mood: "happy", screen: "ok", to: "agent",
-      say: E("On my last exam I made no mistakes I could study. Try a harder scenario.", "En mi último examen no tuve errores que estudiar. Prueba otro escenario."),
-      cta: E("Choose another exam", "Elegir otro examen"),
+      mood: "happy", screen: "ok", to: "radar",
+      say: E("I observed trends and voices, and nothing warranted changing me right now.", "Observé tendencias y voces, y nada justificó cambiarme en esta ronda."),
+      cta: E("Check the radar", "Ver el radar"),
     };
   if (j?.state.outcome === "run-budget")
     return {
       mood: "idle", screen: "sync", to: "agent",
-      say: E("My last cycle reached its spending cap, so I stopped. Give me a bigger cap if you want me to go further.", "Mi último ciclo llegó a su tope de gasto y me detuve. Dame un tope más alto si quieres que llegue más lejos."),
+      say: E("My last cycle reached its $0.50 spending cap and stopped cleanly.", "Mi último ciclo llegó a su tope de gasto y se detuvo limpio."),
       cta: E("Adjust and try again", "Ajustar e intentar otra vez"),
     };
   if (j?.state.outcome === "rejected")
     return {
-      mood: "idle", screen: "pulse", to: "agent",
-      say: E("You rejected my last skill, so nothing changed. That's how it should work.", "Rechazaste mi última habilidad y nada cambió. Así debe funcionar."),
+      mood: "idle", screen: "pulse", to: "lab",
+      say: E("You rejected my last proposal, so nothing changed. That's how it should work.", "Rechazaste mi última propuesta y nada cambió. Así debe funcionar."),
       cta: E("Run another cycle", "Correr otro ciclo"),
     };
-  if (lab.notes.length === 0 && lab.jobs.length > 0)
-    return {
-      mood: "idle", screen: "pulse", to: "radar",
-      say: E("Want ideas for my next cycle? Run the radar and I'll read what's new in AI.", "¿Quieres ideas para mi siguiente corrida? Corre el radar y leo lo nuevo en IA."),
-      cta: E("Run the radar", "Correr el radar"),
-    };
   return {
-    mood: "idle", screen: "pulse", to: "agent",
-    say: E("Ready for my first cycle: I take an exam, study my mistakes and propose a skill.", "Listo para mi primer ciclo: presento un examen, estudio mis errores y te propongo una habilidad."),
+    mood: "idle", screen: "pulse", to: "lab",
+    say: E("Ready: I first observe AI trends & voices, filter with source, propose 1 change, check regressions and wait for you.", "Listo: primero observo tendencias y voces de IA, filtro con fuente, propongo 1 cambio, mido regresión y te espero."),
     cta: E("Start my first cycle", "Iniciar mi primer ciclo"),
   };
 }
