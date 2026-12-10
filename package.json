@@ -27,7 +27,8 @@
     "evolve:gate": "tsx scripts/evolve/gate.ts",
     "evolve:workshop": "tsx scripts/evolve/workshop.ts",
     "evolve:forja": "tsx scripts/evolve/forja.ts",
-    "evolve:ci": "tsx scripts/evolve/ci.ts"
+    "evolve:ci": "tsx scripts/evolve/ci.ts",
+    "ember:eval": "tsx scripts/ember-eval/run-filter.ts"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.5",

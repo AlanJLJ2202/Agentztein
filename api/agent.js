@@ -20,12 +20,17 @@ import * as core from "@skillab/agent-core";
 import {
   classificationOf,
   EFFORTS,
+  EMBER_FILTER_SYSTEM,
+  emberFilterPrompt,
   familyOf,
   fetchResearch,
   hasVerifiableSource,
   META_MODELS,
+  parseEmberFilter,
   parseTriage,
   pickId,
+  resolveFilterConfig,
+  storyToEmberFinding,
   TRIAGE_SYSTEM,
   triagePrompt,
 } from "@skillab/research";
@@ -467,6 +472,7 @@ async function runPhase(request, pool, userId, job, state) {
   }
 
   // ── PHASE 2: FILTER (incorporate / watch / skip, 1-line reason + cited source) ──
+  // Optional lightweight executor via AGENT_FILTER_MODEL (alias FILTER_MODEL) + MODEL_API_KEY; Decide/Build/Measure stay unchanged.
   if (job.phase === "filter") {
     const observed = Array.isArray(state.observed?.items) ? state.observed.items : [];
     const stories = observed.filter(hasVerifiableSource);
@@ -475,23 +481,41 @@ async function runPhase(request, pool, userId, job, state) {
       return "done";
     }
     const lang = state.lang === "es" ? "es" : "en";
-    const filterModel = job.executor || k.model;
+    const filterCfg = resolveFilterConfig(process.env, job.executor || k.model, k.key);
+    const filterModel = filterCfg.model;
     const effort = effortFor(filterModel, "low", "low");
-    const prompt = triagePrompt(stories, lang);
+    const system = filterCfg.useEmberContract ? EMBER_FILTER_SYSTEM : TRIAGE_SYSTEM;
+    const prompt = filterCfg.useEmberContract ? emberFilterPrompt(stories.map(storyToEmberFinding)) : triagePrompt(stories, lang);
     const t0 = Date.now();
     const run = await harnessed(pool, userId, k, {
       kind: "radar",
       model: filterModel,
       effort,
-      system: TRIAGE_SYSTEM,
+      temperature: filterCfg.temperature,
+      key: filterCfg.key,
+      system,
       prompt,
       cap: left(),
     });
     spend(run.cost);
-    /** @type {ReturnType<typeof parseTriage>} */
+    /** @type {any[]} */
     let assessments;
+    /** @type {Record<string, unknown> | null} */
+    let emberValidation = null;
     try {
-      assessments = parseTriage(run.text, stories);
+      if (filterCfg.useEmberContract) {
+        const parsed = parseEmberFilter(run.text, stories);
+        assessments = parsed.assessments;
+        emberValidation = {
+          strictJsonOnly: parsed.report.strictJsonOnly,
+          inInputOrder: parsed.report.inInputOrder,
+          validCount: parsed.report.validCount,
+          exactUrlCount: parsed.report.exactUrlCount,
+          total: parsed.report.total,
+        };
+      } else {
+        assessments = parseTriage(run.text, stories);
+      }
     } catch (err) {
       state.outcome = "planner-failed";
       state.detail = err instanceof Error ? err.message : "unreadable filter";
@@ -529,6 +553,7 @@ async function runPhase(request, pool, userId, job, state) {
           gain: a.gain,
           cost: a.cost,
           why: a.why,
+          ...(a.ember ? { ember: a.ember } : {}),
         });
       }
       await client.query("COMMIT");
@@ -541,7 +566,15 @@ async function runPhase(request, pool, userId, job, state) {
     const incorporate = filtered.filter((f) => f.classification === "incorporate");
     const watch = filtered.filter((f) => f.classification === "watch");
     const skip = filtered.filter((f) => f.classification === "skip");
-    state.filtered = { total: filtered.length, incorporate, watch, skip };
+    state.filtered = {
+      model: filterModel,
+      contract: filterCfg.useEmberContract ? "ember" : "triage",
+      ...(emberValidation ? { validation: emberValidation } : {}),
+      total: filtered.length,
+      incorporate,
+      watch,
+      skip,
+    };
     rec({ tool: "filter", model: filterModel, cost: run.cost, ms: Date.now() - t0, tokens: run.usage.input + run.usage.output, note: `${incorporate.length}/${filtered.length}` });
     if (!incorporate.length) {
       state.outcome = "nothing-to-incorporate";

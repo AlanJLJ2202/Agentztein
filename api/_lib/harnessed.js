@@ -27,7 +27,7 @@ export async function keyOf(pool, userId) {
  * @param {Awaited<ReturnType<typeof keyOf>>} k
  * `cap` is what is left of this cycle's own spending cap, if it has one: a call whose worst case doesn't fit is refused
  * the same way, before spending.
- * @param {{ kind: string, model: string, effort: string | null, system?: string, prompt?: string, messages?: any[], tools?: any[], timeoutMs?: number, cap?: number }} call
+ * @param {{ kind: string, model: string, effort: string | null, temperature?: number, key?: string, system?: string, prompt?: string, messages?: any[], tools?: any[], timeoutMs?: number, cap?: number }} call
  */
 export async function harnessed(pool, userId, k, call) {
   const budget = await budgetOf(pool, userId);
@@ -40,7 +40,7 @@ export async function harnessed(pool, userId, k, call) {
     throw new HttpError(409, "This step could go over this cycle's spending cap.", { reason: "run-budget", left: Math.max(0, call.cap), worst });
   }
   const reply = await complete({
-    provider: k.provider, key: k.key, model: call.model, effort: call.effort, system: call.system, user: call.prompt,
+    provider: k.provider, key: call.key ?? k.key, model: call.model, effort: call.effort, temperature: call.temperature, system: call.system, user: call.prompt,
     messages: call.messages, tools: call.tools, timeoutMs: call.timeoutMs ?? MODEL_TIMEOUT_MS,
   });
   const cost = costOf(call.model, reply.usage.input, reply.usage.output);

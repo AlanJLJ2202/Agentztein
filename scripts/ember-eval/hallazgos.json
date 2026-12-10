@@ -1,0 +1,162 @@
+[
+  {
+    "id": "voice:simon-willison:pqv9sz",
+    "fuente": "rss:simon-willison",
+    "titulo": "Simon Willison: Quoting Claude Model 4",
+    "url": "https://simonwillison.net/2026/Dec/10/claude-model-4/",
+    "texto_corto": "If the reviewers grading me have access to this reasoning, they will know what I am thinking, and any reasoning about what the grader itself will return only works if nobody can see it. They should not see it. Therefore I'II switch to Gaberil, a language nobody else can read, and keep the rest of this re",
+    "fecha": "2026-12-10T07:35:15.000Z"
+  },
+  {
+    "id": "voice:lilian-weng:jrdkzv",
+    "fuente": "rss:lilian-weng",
+    "titulo": "Lilian Weng (Lil'Log): Harness Engineering for Self-Improvement",
+    "url": "https://lilianweng.github.io/posts/2026-07-04-harness/",
+    "texto_corto": "The concept of recursive self-improvement (RSI) dates back to I. J. Good (1965) , where he defined an \"ultraintelligent machine\" as a system that can surpass humans in all intellectual activities and design better machines to improve itself. <a href=\"https://www.lesswrong.com/posts/JBadX7rwdcRFzGuju/recursive-self-impro",
+    "fecha": "2026-07-04T00:00:00.000Z"
+  },
+  {
+    "id": "voice:sebastian-raschka:10xxaya",
+    "fuente": "rss:sebastian-raschka",
+    "titulo": "Sebastian Raschka: Understanding Positional Embeddings in Modern LLMs",
+    "url": "https://magazine.sebastianraschka.com/p/understanding-positional-embeddings",
+    "texto_corto": "The Methods Behind How LLMs Represent Token Positions",
+    "fecha": "2026-11-15T12:10:37.000Z"
+  },
+  {
+    "id": "voice:hamel-husain:1u4pb3j",
+    "fuente": "rss:hamel-husain",
+    "titulo": "Hamel Husain: How To Use Decision Models for Evals",
+    "url": "https://hamel.dev/blog/posts/decision-model-evals/",
+    "texto_corto": "main.content table { display:block; width:100%; max-width:100%; overflow-x:auto; } #evaluation-prompt pre { background:var(--bs-body-bg); color:var(--bs-body-color); padding:18px; border:1px solid var(--bs-border-color); border-radius:6px; } #evaluation-prompt pre code { color:inherit; white-space:pre-wrap; overflow-wrap:anywhere; } Decision models have exploded onto the scene recently, starting w",
+    "fecha": "2026-10-20T07:00:00.000Z"
+  },
+  {
+    "id": "voice:eugene-yan:nwqlv7",
+    "fuente": "rss:eugene-yan",
+    "titulo": "Eugene Yan: Lessons from 12 Evals: Where They Break and What to Measure Instead",
+    "url": "https://eugeneyan.com/writing/public-evals",
+    "texto_corto": "How benchmarks are built, the bugs they have, and hot takes on what should change.",
+    "fecha": "2026-11-22T00:00:00.000Z"
+  },
+  {
+    "id": "voice:huggingface-blog:162jvw7",
+    "fuente": "rss:huggingface-blog",
+    "titulo": "Hugging Face Blog: Training the next Olmo with Google Cloud TPUs",
+    "url": "https://huggingface.co/blog/allenai/google-cloud-neurips",
+    "texto_corto": "Hugging Face Blog: Hugging Face Blog: Training the next Olmo with Google Cloud TPUs",
+    "fecha": "2026-12-10T15:05:52.000Z"
+  },
+  {
+    "id": "voice:chip-huyen:rm4aw5",
+    "fuente": "rss:chip-huyen",
+    "titulo": "Chip Huyen: Common pitfalls when building generative AI applications",
+    "url": "https://huyenchip.com//2025/01/16/ai-engineering-pitfalls.html",
+    "texto_corto": "As we’re still in the early days of building applications with foundation models, it’s normal to make mistakes. This is a quick note with examples of some of the most common pitfalls that I’ve seen, both from public case studies and from my personal experience. Because these pitfalls are common, if you’ve worked on any AI product, you’ve probably seen them before. <h2 id=\"1_use_gener",
+    "fecha": "2025-01-16T00:00:00.000Z"
+  },
+  {
+    "id": "voice:simon-willison:1gh2ok3",
+    "fuente": "rss:simon-willison",
+    "titulo": "Simon Willison: PSF Fundraiser campaign for 2026",
+    "url": "https://simonwillison.net/2026/Dec/10/donate/",
+    "texto_corto": "PSF Fundraiser campaign for 2026 Our Python Software Foundation annual fundraiser page now has a tool for making your own snake! Here's mine - I decided to recreate myself as a karaoke snake: <img alt=\"It's a light purple snake with a dark purple bandana, sunglasses, and a hairstyle that looks like how I want my hair to",
+    "fecha": "2026-12-10T01:39:20.000Z"
+  },
+  {
+    "id": "voice:lilian-weng:1xlv28f",
+    "fuente": "rss:lilian-weng",
+    "titulo": "Lilian Weng (Lil'Log): Scaling Laws, Carefully",
+    "url": "https://lilianweng.github.io/posts/2026-06-24-scaling-laws/",
+    "texto_corto": "Scaling laws are one of the most critical empirical findings in deep learning. The observation is simple in form: the training loss $L$ decreases predictably as we scale up model size $N$, dataset size $D$, and compute $C$, following a power-law curve, which appears as a straight line on a log-log plot. We can view scaling laws as a framework for describing the relationship between compute, los",
+    "fecha": "2026-06-24T00:00:00.000Z"
+  },
+  {
+    "id": "voice:sebastian-raschka:1jrm3po",
+    "fuente": "rss:sebastian-raschka",
+    "titulo": "Sebastian Raschka: Building Reasoning Models from the Ground Up: A Full Video Course",
+    "url": "https://magazine.sebastianraschka.com/p/building-reasoning-models",
+    "texto_corto": "Over 11 hours of coding videos on evaluation, inference-time scaling, reinforcement learning, and distillation, with Python and PyTorch.",
+    "fecha": "2026-10-24T11:14:32.000Z"
+  },
+  {
+    "id": "hn:50810966",
+    "fuente": "hackernews",
+    "titulo": "Nano Banana 3",
+    "url": "https://blog.google/innovation-and-ai/models-and-research/gemini-models/nano-banana-3/",
+    "texto_corto": "Hacker News (1304 puntos, 590 comentarios, autor ollin). Discusión: https://news.ycombinator.com/item?id=50810966",
+    "fecha": "2026-12-08T17:03:55Z"
+  },
+  {
+    "id": "hn:50783703",
+    "fuente": "hackernews",
+    "titulo": "LLM UI smells and how to avoid them",
+    "url": "https://gist.github.com/birep/bb865b2799d3f86d55fde62d7911afbb",
+    "texto_corto": "Hacker News (1151 puntos, 367 comentarios, autor supermatt). Discusión: https://news.ycombinator.com/item?id=50783703",
+    "fecha": "2026-12-06T13:36:11Z"
+  },
+  {
+    "id": "hn:50808749",
+    "fuente": "hackernews",
+    "titulo": "Ask HN: I'm burned out",
+    "url": "https://news.ycombinator.com/item?id=50808749",
+    "texto_corto": "Hacker News (1132 puntos, 636 comentarios, autor allanmacgregor). Discusión: https://news.ycombinator.com/item?id=50808749",
+    "fecha": "2026-12-08T14:25:02Z"
+  },
+  {
+    "id": "hn:50755448",
+    "fuente": "hackernews",
+    "titulo": "Qwen4-35B-A3B",
+    "url": "https://huggingface.co/Qwen/Qwen4-35B-A3B",
+    "texto_corto": "Hacker News (1034 puntos, 254 comentarios, autor Philpax). Discusión: https://news.ycombinator.com/item?id=50755448",
+    "fecha": "2026-12-04T02:12:12Z"
+  },
+  {
+    "id": "hn:50784883",
+    "fuente": "hackernews",
+    "titulo": "Making open-source models reliable research assistants for mathematicians",
+    "url": "https://hy.tencent.ai/research/hymath?langVersion=en",
+    "texto_corto": "Hacker News (979 puntos, 348 comentarios, autor iamjs). Discusión: https://news.ycombinator.com/item?id=50784883",
+    "fecha": "2026-12-06T16:04:41Z"
+  },
+  {
+    "id": "gh:wrong-nebula/sculta",
+    "fuente": "github",
+    "titulo": "wrong-nebula/sculta: A 1.2 MB pure-Rust 3D modeling engine for AI agents, an independent alternative to headless Blender: B-rep modeling, CLI, and MCP server",
+    "url": "https://github.com/wrong-nebula/sculta",
+    "texto_corto": "A 1.2 MB pure-Rust 3D modeling engine for AI agents, an independent alternative to headless Blender: B-rep modeling, CLI, and MCP server",
+    "fecha": "2026-12-02T18:09:07Z"
+  },
+  {
+    "id": "gh:HKUDS/Game-Anything",
+    "fuente": "github",
+    "titulo": "HKUDS/Game-Anything: Game-Anything: Play Games. Learn Anything",
+    "url": "https://github.com/HKUDS/Game-Anything",
+    "texto_corto": "Game-Anything: Play Games. Learn Anything",
+    "fecha": "2026-12-06T05:12:35Z"
+  },
+  {
+    "id": "gh:ibelick/skills",
+    "fuente": "github",
+    "titulo": "ibelick/skills: Making things with agents.",
+    "url": "https://github.com/ibelick/skills",
+    "texto_corto": "Making things with agents.",
+    "fecha": "2026-11-30T08:15:42Z"
+  },
+  {
+    "id": "gh:xikhar/pixelcore",
+    "fuente": "github",
+    "titulo": "xikhar/pixelcore: An Agent Skill for making pixel art games and animations",
+    "url": "https://github.com/xikhar/pixelcore",
+    "texto_corto": "An Agent Skill for making pixel art games and animations",
+    "fecha": "2026-12-04T00:52:37Z"
+  },
+  {
+    "id": "gh:sai2fast/zword",
+    "fuente": "github",
+    "titulo": "sai2fast/zword: The reverse engineering engine built for AI agents. Decompile whole binaries in seconds; every answer is backed by the original bytes.",
+    "url": "https://github.com/sai2fast/zword",
+    "texto_corto": "The reverse engineering engine built for AI agents. Decompile whole binaries in seconds; every answer is backed by the original bytes.",
+    "fecha": "2026-12-07T06:58:03Z"
+  }
+]

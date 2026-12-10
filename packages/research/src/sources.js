@@ -144,7 +144,7 @@ export const HF_URL = "https://huggingface.co/api/daily_papers?limit=40";
 /** GitHub public Search API for trending AI/agent repositories created in the last `days`, most stars first. */
 export function githubUrl(days = 7, now = Date.now()) {
   const since = new Date(now - days * 86400_000).toISOString().slice(0, 10);
-  const q = `(topic:llm OR topic:ai-agent OR topic:agents) created:>${since} stars:>=30`;
+  const q = `llm OR agent created:>${since} stars:>=30`;
   return `https://api.github.com/search/repositories?q=${encodeURIComponent(q)}&sort=stars&order=desc&per_page=15`;
 }
 
