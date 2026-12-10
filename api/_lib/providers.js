@@ -77,22 +77,23 @@ export async function verifyKey(provider, key, fetchImpl = fetch) {
  * One request to the user's Meta model. Returns the text of the reply and, when `tools` were offered, the tool
  * calls the model asked for (OpenAI-compatible function calling). `messages` replaces `system` + `user` for a
  * multi-turn tool loop.
- * @param {{ provider: string, key: string, model: string, system?: string, user?: string, messages?: any[], tools?: ToolSpec[], effort?: string | null, timeoutMs?: number, fetchImpl?: typeof fetch }} req
+ * @param {{ provider: string, key: string, model: string, system?: string, user?: string, messages?: any[], tools?: ToolSpec[], effort?: string | null, temperature?: number, timeoutMs?: number, fetchImpl?: typeof fetch }} req
  * @returns {Promise<{ text: string, usage: { input: number, output: number }, toolCalls: ToolCall[], message: Record<string, unknown> }>}
  */
-export async function complete({ provider, key, model, system = "", user = "", messages, tools, effort = "low", timeoutMs = 55_000, fetchImpl = fetch }) {
+export async function complete({ provider, key, model, system = "", user = "", messages, tools, effort = "low", temperature, timeoutMs = 55_000, fetchImpl = fetch }) {
   const p = PROVIDERS[provider];
   if (!p) throw new HttpError(400, "Unknown provider");
   const msgs = messages ?? [{ role: "system", content: system }, { role: "user", content: user }];
   const toolsBody = tools?.length
     ? { tools: tools.map((t) => ({ type: "function", function: { name: t.name, description: t.description, parameters: t.parameters } })) }
     : {};
+  const tempBody = typeof temperature === "number" && Number.isFinite(temperature) ? { temperature } : {};
   // Sorting headlines is light work: ask Muse Spark for a low reasoning effort (minimal … xhigh). If a model
   // doesn't take the parameter, retry once without it.
   const send = (/** @type {string | null} */ effort) => fetchImpl(`${p.base}/chat/completions`, {
     method: "POST",
     headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
-    body: JSON.stringify({ model, messages: msgs, ...toolsBody, ...(effort ? { reasoning_effort: effort } : {}) }),
+    body: JSON.stringify({ model, messages: msgs, ...toolsBody, ...tempBody, ...(effort ? { reasoning_effort: effort } : {}) }),
     signal: AbortSignal.timeout(timeoutMs),
   });
   let res;

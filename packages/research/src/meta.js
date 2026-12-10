@@ -48,6 +48,12 @@ export const META_MODELS = [
     role: E("Open weights (816B, 42B active), tuned for code.", "Pesos abiertos (816B, 42B activos), afinado para código."),
     price: "$1.25 / $4.25", usd: [1.25, 4.25], sees: true, effort: true, unconfirmed: true,
   },
+  {
+    family: "ember", name: "Muse Ember", match: /^(?:meta\/)?muse-ember(?:\b|[-:])/, fallbackId: "muse-ember-1.1",
+    role: E("Lightweight filter executor for Phase 2 (Observa/Filtra), paired with a larger model for Decide.", "Ejecutor ligero para Fase 2 (Observa/Filtra), pareado con el modelo grande en Decide."),
+    price: "Free until 15 Dec 2026", usd: [0, 0], sees: false, effort: false,
+    note: E("Free on Meta Model API until 15 Dec 2026 11:59pm PT; optional filter-only executor.", "Gratis en Meta Model API hasta el 15 dic 2026 11:59pm PT; ejecutor opcional solo para Filtra."),
+  },
 ];
 
 export const EFFORTS = /** @type {const} */ (["minimal", "low", "medium", "high", "xhigh"]);

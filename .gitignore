@@ -11,3 +11,5 @@ datasets/validation/
 datasets/sealed/*
 !datasets/sealed/.gitkeep
 .taste-skill/
+scripts/ember-eval/resultado.json
+

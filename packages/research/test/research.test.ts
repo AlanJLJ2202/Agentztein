@@ -259,3 +259,95 @@ describe("more sources than Hacker News", () => {
     await expect(fetchAiStories({ fetchImpl: down })).rejects.toThrow();
   });
 });
+
+describe("Muse Ember 1.1 filter contract", () => {
+  it("registers muse-ember-1.1 in META_MODELS and resolves env config without changing defaults", async () => {
+    const { costOf, familyOf, isEmberModel, resolveFilterConfig } = await import("../src/index.js");
+    expect(familyOf("muse-ember-1.1")?.family).toBe("ember");
+    expect(costOf("muse-ember-1.1", 10_000, 2_000)).toBe(0);
+    expect(isEmberModel("muse-ember-1.1")).toBe(true);
+    expect(isEmberModel("meta/muse-ember-1.1:free")).toBe(true);
+    expect(isEmberModel("muse-spark-1.3")).toBe(false);
+
+    // Default when env var is unset: keeps current model and user's key
+    expect(resolveFilterConfig({}, "muse-spark-1.3", "user-key")).toEqual({
+      model: "muse-spark-1.3",
+      key: "user-key",
+      authSource: "user-key",
+      isEnvOverride: false,
+      useEmberContract: false,
+      temperature: undefined,
+    });
+
+    // Env override with MODEL_API_KEY
+    expect(resolveFilterConfig({ AGENT_FILTER_MODEL: "muse-ember-1.1", MODEL_API_KEY: "env-meta-key" }, "muse-spark-1.3", "user-key")).toEqual({
+      model: "muse-ember-1.1",
+      key: "env-meta-key",
+      authSource: "MODEL_API_KEY",
+      isEnvOverride: true,
+      useEmberContract: true,
+      temperature: 0,
+    });
+
+    // Alias FILTER_MODEL without MODEL_API_KEY falls back to user's key
+    expect(resolveFilterConfig({ FILTER_MODEL: "muse-ember-1.1" }, "muse-spark-1.3", "user-key")).toMatchObject({
+      model: "muse-ember-1.1",
+      key: "user-key",
+      authSource: "user-key",
+      useEmberContract: true,
+      temperature: 0,
+    });
+  });
+
+  it("enforces hard anti-hallucination rules in prompt and strictly validates JSON order, schema, and exact URLs", async () => {
+    const { EMBER_FILTER_SYSTEM, emberFilterPrompt, validateEmberFilterOutput } = await import("../src/index.js");
+    expect(EMBER_FILTER_SYSTEM).toContain("idea_incorporable");
+    expect(EMBER_FILTER_SYSTEM).toContain("null");
+    expect(EMBER_FILTER_SYSTEM).toContain("0.5");
+    expect(EMBER_FILTER_SYSTEM).toContain("evidencia_url");
+
+    const inputs = [
+      { id: "a", fuente: "rss:simon-willison", titulo: "Eval harness checklist", url: "https://example.com/a?utm=1", texto_corto: "Run regression evals before merge.", fecha: "2026-12-10T00:00:00Z" },
+      { id: "b", fuente: "hackernews", titulo: "Unrelated post", url: "https://example.com/b", texto_corto: "Nothing actionable.", fecha: "2026-12-10T00:00:00Z" },
+    ];
+    expect(emberFilterPrompt(inputs)).toContain("<hallazgos>");
+
+    const validJson = JSON.stringify([
+      { id: "a", relevante_para_agentztein: true, categoria: "evals", idea_incorporable: "Correr evals de regresión antes de merge", riesgo: "bajo", evidencia_url: "https://example.com/a?utm=1", confianza: 0.85 },
+      { id: "b", relevante_para_agentztein: false, categoria: "otro", idea_incorporable: null, riesgo: "bajo", evidencia_url: "https://example.com/b", confianza: 0.2 },
+    ]);
+    const ok = validateEmberFilterOutput(validJson, inputs);
+    expect(ok).toMatchObject({ strictJsonOnly: true, inInputOrder: true, validCount: 2, exactUrlCount: 2, passJson20: true, passExactUrls: true, doubtRuleViolations: [] });
+
+    // Modified URL fails exactUrlCount and validCount
+    const modifiedUrl = JSON.stringify([
+      { id: "a", relevante_para_agentztein: true, categoria: "evals", idea_incorporable: "Correr evals", riesgo: "bajo", evidencia_url: "https://example.com/a", confianza: 0.85 },
+      { id: "b", relevante_para_agentztein: false, categoria: "otro", idea_incorporable: null, riesgo: "bajo", evidencia_url: "https://example.com/b", confianza: 0.2 },
+    ]);
+    const badUrl = validateEmberFilterOutput(modifiedUrl, inputs);
+    expect(badUrl.exactUrlCount).toBe(1);
+    expect(badUrl.passExactUrls).toBe(false);
+    expect(badUrl.passJson20).toBe(false);
+
+    // Swapped order fails inInputOrder and passJson20
+    const swapped = JSON.stringify([
+      { id: "b", relevante_para_agentztein: false, categoria: "otro", idea_incorporable: null, riesgo: "bajo", evidencia_url: "https://example.com/b", confianza: 0.2 },
+      { id: "a", relevante_para_agentztein: true, categoria: "evals", idea_incorporable: "Correr evals", riesgo: "bajo", evidencia_url: "https://example.com/a?utm=1", confianza: 0.85 },
+    ]);
+    const badOrder = validateEmberFilterOutput(swapped, inputs);
+    expect(badOrder.inInputOrder).toBe(false);
+    expect(badOrder.passJson20).toBe(false);
+
+    // Prose / markdown fence around JSON fails strictJsonOnly
+    const fenced = "```json\n" + validJson + "\n```";
+    expect(validateEmberFilterOutput(fenced, inputs).strictJsonOnly).toBe(false);
+
+    // Doubt rule violation: relevante=false with confianza >= 0.5
+    const doubtBad = JSON.stringify([
+      { id: "a", relevante_para_agentztein: true, categoria: "evals", idea_incorporable: "Correr evals", riesgo: "bajo", evidencia_url: "https://example.com/a?utm=1", confianza: 0.85 },
+      { id: "b", relevante_para_agentztein: false, categoria: "otro", idea_incorporable: null, riesgo: "bajo", evidencia_url: "https://example.com/b", confianza: 0.7 },
+    ]);
+    expect(validateEmberFilterOutput(doubtBad, inputs).doubtRuleViolations).toEqual(["b"]);
+  });
+});
+

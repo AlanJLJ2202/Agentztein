@@ -5,7 +5,22 @@
 //   PATCH { id, decision }              human approval/rejection on an idea ("approved" or "rejected")
 //   PUT   { name, feedUrl, homeUrl?, role?, enabled? }  add or toggle a curated voice (public https:// RSS/Atom only)
 //   DELETE ?voice=<uuid>                remove a custom voice
-import { classificationOf, costOf, EFFORTS, familyOf, fetchResearch, hasVerifiableSource, parseTriage, triagePrompt, TRIAGE_SYSTEM } from "@skillab/research";
+import {
+  classificationOf,
+  costOf,
+  EFFORTS,
+  EMBER_FILTER_SYSTEM,
+  emberFilterPrompt,
+  familyOf,
+  fetchResearch,
+  hasVerifiableSource,
+  parseEmberFilter,
+  parseTriage,
+  resolveFilterConfig,
+  storyToEmberFinding,
+  triagePrompt,
+  TRIAGE_SYSTEM,
+} from "@skillab/research";
 import { budgetOf, MAX_OUTPUT_TOKENS } from "./_lib/harness.js";
 import { requireUser } from "./_lib/auth.js";
 import { open } from "./_lib/crypto.js";
@@ -88,38 +103,56 @@ export const POST = handle(async (request) => {
   const stories = rawStories.filter(hasVerifiableSource);
   if (!stories.length) throw new HttpError(502, "None of the radar sources answered; try again in a moment");
 
-  const key = open(row.secret, { userId: user.id, provider: row.provider });
-  // effort only for models that take it (Muse Spark); Muse Wonder always reasons at full depth
-  const fam = familyOf(row.model);
+  const userKey = open(row.secret, { userId: user.id, provider: row.provider });
+  // Optional env-configurable model for Phase 2 (Filtra) ONLY; defaults to user's current model
+  const filterCfg = resolveFilterConfig(process.env, row.model, userKey);
+  const filterModel = filterCfg.model;
+  // effort only for models that take it (Muse Spark); Muse Wonder and Muse Ember take no effort levels
+  const fam = familyOf(filterModel);
   const effort = fam && !fam.effort ? null : EFFORTS.includes(body.effort) ? body.effort : "low";
-  const prompt = triagePrompt(stories, lang);
+  const system = filterCfg.useEmberContract ? EMBER_FILTER_SYSTEM : TRIAGE_SYSTEM;
+  const prompt = filterCfg.useEmberContract ? emberFilterPrompt(stories.map(storyToEmberFinding)) : triagePrompt(stories, lang);
 
   // the harness: refuse before spending if this run could go over the monthly budget
   const budget = await budgetOf(pool, user.id);
-  const worst = costOf(row.model, Math.ceil((TRIAGE_SYSTEM.length + prompt.length) / 4), MAX_OUTPUT_TOKENS);
+  const worst = costOf(filterModel, Math.ceil((system.length + prompt.length) / 4), MAX_OUTPUT_TOKENS);
   if (budget.spent + worst > budget.monthly) {
     throw new HttpError(409, "This run could go over your monthly budget. Raise it or wait until next month.", { reason: "budget", ...budget, worst });
   }
   // one call, logged; an answer that isn't readable JSON gets one more try (only if it still fits the budget)
   let spentNow = 0;
   const ask = async (/** @type {string} */ extra, /** @type {number} */ timeoutMs) => {
-    const { text, usage } = await complete({ provider: row.provider, key, model: row.model, effort, system: TRIAGE_SYSTEM, user: prompt + extra, timeoutMs });
-    const cost = costOf(row.model, usage.input, usage.output);
+    const { text, usage } = await complete({
+      provider: row.provider,
+      key: filterCfg.key,
+      model: filterModel,
+      effort,
+      temperature: filterCfg.temperature,
+      system,
+      user: prompt + extra,
+      timeoutMs,
+    });
+    const cost = costOf(filterModel, usage.input, usage.output);
     spentNow += cost;
     await pool.query(
       `INSERT INTO app.harness_runs (user_id, kind, provider, model, effort, input_tokens, output_tokens, cost_usd, outcome)
        VALUES ($1, 'radar', $2, $3, $4, $5, $6, $7, 'ok')`,
-      [user.id, row.provider, row.model, effort, usage.input, usage.output, cost],
+      [user.id, row.provider, filterModel, effort, usage.input, usage.output, cost],
     );
     return text;
   };
+  const parse = (/** @type {string} */ reply) =>
+    filterCfg.useEmberContract ? parseEmberFilter(reply, stories).assessments : parseTriage(reply, stories);
   let assessments;
   try {
-    assessments = parseTriage(await ask("", 55_000), stories);
+    assessments = parse(await ask("", 55_000));
   } catch (first) {
     if (budget.spent + spentNow + worst > budget.monthly) throw new HttpError(502, first instanceof Error ? first.message : "Unreadable answer");
     try {
-      assessments = parseTriage(await ask("\n\nReply ONLY with the JSON object described above: no prose, no code fences.", 45_000), stories);
+      const retryNote = filterCfg.useEmberContract
+        ? "\n\nReply ONLY with the JSON array described above: no prose, no code fences."
+        : "\n\nReply ONLY with the JSON object described above: no prose, no code fences.";
+      assessments = parse(await ask(retryNote, 45_000));
     } catch (err) {
       throw new HttpError(502, err instanceof Error ? err.message : "Unreadable answer");
     }
@@ -142,7 +175,7 @@ export const POST = handle(async (request) => {
            capability = EXCLUDED.capability, verdict = EXCLUDED.verdict, gain = EXCLUDED.gain, cost = EXCLUDED.cost,
            why = EXCLUDED.why, provider = EXCLUDED.provider, model = EXCLUDED.model, created_at = now()
          RETURNING *`,
-        [user.id, s.id, s.title, citedUrl, s.discussionUrl ?? s.hnUrl, s.points, s.postedAt, a.capability, a.verdict, a.gain, a.cost, a.why, row.provider, row.model, s.source ?? "hackernews"],
+        [user.id, s.id, s.title, citedUrl, s.discussionUrl ?? s.hnUrl, s.points, s.postedAt, a.capability, a.verdict, a.gain, a.cost, a.why, row.provider, filterModel, s.source ?? "hackernews"],
       );
       saved.push(note(rows[0]));
     }
@@ -153,7 +186,7 @@ export const POST = handle(async (request) => {
   } finally {
     client.release();
   }
-  return json({ notes: saved, read: stories.length, sources, provider: row.provider, model: row.model, effort, cost: spentNow, budget: { ...budget, spent: budget.spent + spentNow } });
+  return json({ notes: saved, read: stories.length, sources, provider: row.provider, model: filterModel, effort, cost: spentNow, budget: { ...budget, spent: budget.spent + spentNow } });
 });
 
 export const PATCH = handle(async (request) => {

@@ -120,7 +120,7 @@ export function parseDirection(reply, ctx) {
 
 /** The families the director may choose from: the ones this key can use. @param {string[]} models */
 export function usableFamilies(models) {
-  return META_MODELS.filter((f) => f.family !== "spark-contributor") // never pick a model Meta may train on by itself
+  return META_MODELS.filter((f) => f.family !== "spark-contributor" && f.family !== "ember") // never pick contributor or filter-only Ember for Decide/Build/Measure
     .map((f) => ({ ...f, id: pickId(f, models) }))
     .filter((f) => Boolean(f.id));
 }
