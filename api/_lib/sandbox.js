@@ -7,12 +7,19 @@
 // parent over IPC. The parent meters every call (limit, cleanRequest) and talks to Meta with the key the child
 // never sees. Whatever the child returns is read only as `{ answers }`.
 import { spawn } from "node:child_process";
-import { createHash } from "node:crypto";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { createHash, randomBytes } from "node:crypto";
+import { mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { normalPath, scanFiles } from "./core-rules.js";
 import { cleanRequest } from "./solver.js";
+
+/** Writes a file atomically (temp + rename) so concurrent sandboxed workers never see a truncated file. @param {string} file @param {string} text */
+function writeAtomic(file, text) {
+  const tmp = `${file}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
+  writeFileSync(tmp, text);
+  renameSync(tmp, file);
+}
 
 const RUNNER = `// written by api/_lib/sandbox.js
 const pending = new Map();
@@ -62,16 +69,17 @@ export function materialize(files) {
   if (problems.length) throw new Error(`This core breaks the rules: ${problems.slice(0, 3).join("; ")}`);
   const hash = createHash("sha256").update(JSON.stringify(Object.entries(files).sort())).digest("hex").slice(0, 24);
   const dir = join(tmpdir(), "agentztein-cores", hash);
-  // always (re)written: what runs is exactly the version from the database, even if something touched the folder
+  mkdirSync(dir, { recursive: true });
+  // always (re)written atomically: what runs is exactly the version from the database, without truncating mid-read for parallel workers
   for (const [p, text] of Object.entries(files)) {
     const rel = normalPath(p);
     if (rel === null) throw new Error(`bad path ${p}`);
     const full = join(dir, "core", rel);
     mkdirSync(dirname(full), { recursive: true });
-    writeFileSync(full, text);
+    writeAtomic(full, text);
   }
-  writeFileSync(join(dir, "package.json"), '{"type":"module"}');
-  writeFileSync(join(dir, "runner.mjs"), RUNNER);
+  writeAtomic(join(dir, "package.json"), '{"type":"module"}');
+  writeAtomic(join(dir, "runner.mjs"), RUNNER);
   return dir;
 }
 
